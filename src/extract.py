@@ -89,9 +89,21 @@ def extract_csv(source=RAW_CSV, inject_noise: bool = False, noise_level: float =
     except Exception as exc:
         raise ValueError(f"Unable to read CSV file: {exc}") from exc
 
-    if df.empty:
-        raise ValueError("The CSV file is empty.")
+    return validate_raw_frame(df, inject_noise=inject_noise, noise_level=noise_level)
 
+
+def validate_raw_frame(df: pd.DataFrame, inject_noise: bool = False, noise_level: float = 1.0) -> pd.DataFrame:
+    """
+    Shared entry check for raw data, whatever its origin (CSV file or Flask API).
+
+    Strips column names, removes the unnamed index column, verifies that every
+    expected column exists and optionally injects the demo noise.
+    """
+
+    if df.empty:
+        raise ValueError("The extracted data is empty.")
+
+    df = df.copy()
     df.columns = df.columns.astype(str).str.strip()
 
     # the Kaggle file starts with an unnamed running index column
@@ -100,7 +112,7 @@ def extract_csv(source=RAW_CSV, inject_noise: bool = False, noise_level: float =
     missing = [c for c in REQUIRED_COLS if c not in df.columns]
 
     if missing:
-        raise ValueError(f"CSV is missing expected columns: {missing}")
+        raise ValueError(f"Data is missing expected columns: {missing}")
 
     if inject_noise:
         df = inject_demo_noise(df, level=noise_level)

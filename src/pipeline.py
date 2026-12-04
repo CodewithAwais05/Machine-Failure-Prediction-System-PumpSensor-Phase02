@@ -5,7 +5,7 @@ from src.config import (
     TARGET,
 )
 
-from src.extract import ensure_dataset, extract_csv
+from src.extract import ensure_dataset, extract_csv, validate_raw_frame
 from src.clean import clean_data
 from src.schemas import validate_dataframe
 from src.features import engineer_features
@@ -19,6 +19,7 @@ def run_pipeline(
     inject_noise=False,
     noise_level=1.0,
     make_figs=True,
+    raw_df=None,
 ):
     """
     Full ETL + EDA pipeline on the backend pump dataset.
@@ -30,16 +31,21 @@ def run_pipeline(
         noise_level:  multiplier for the injected noise.
         make_figs:    build the matplotlib figures (the Streamlit app builds them
                       on demand instead, so it passes False).
+        raw_df:       Phase 02: raw DataFrame already extracted through the Flask
+                      API. When given, the CSV is not read at all.
     """
 
     # ========================================================
     # 1. EXTRACT
     # ========================================================
 
-    if source == RAW_CSV:
-        source = ensure_dataset(RAW_CSV)
+    if raw_df is not None:
+        raw = validate_raw_frame(raw_df, inject_noise=inject_noise, noise_level=noise_level)
+    else:
+        if source == RAW_CSV:
+            source = ensure_dataset(RAW_CSV)
 
-    raw = extract_csv(source, inject_noise=inject_noise, noise_level=noise_level)
+        raw = extract_csv(source, inject_noise=inject_noise, noise_level=noise_level)
 
     # ========================================================
     # 2. EDA BEFORE CLEANING
