@@ -203,8 +203,6 @@ Machine-Failure-Prediction-System-PumpSensor-Phase02/
 ├── pytest.ini              # Pytest configuration
 ├── requirements.txt        # Core dependencies
 ├── requirements-ml.txt     # Machine learning dependencies
-├── PHASE02_STATUS.md       # Development status notes
-├── PROJECT_PROGRESS.md     # Project progress log
 ├── LICENSE                 # MIT License
 └── README.md
 ```
