@@ -3,15 +3,18 @@
 Run from the project root:
     python -m streamlit run app.py
 
-Main menu (home page)
-  01 · Run Pipeline        every run extracts a different window of Parquet
-                           partitions through the Flask API, then cleans,
-                           validates and explores it (ETL + EDA). The health of
-                           every extract request is shown.
-  02 · Train & Predict     trains and compares several scikit-learn models on the
-                           data of the latest run, shows the comparison and the
-                           chosen best model, then predicts failure risk from a
-                           manual sensor input or an uploaded CSV file.
+Pages (sidebar)
+  Run Pipeline            the next raw Parquet file is extracted through the authenticated
+                          Flask API, then validated, cleaned, engineered and explored
+                          (ETL + EDA). The user never picks a month or a file.
+  Run History             every pipeline / training run (success or failure); history can
+                          be deleted without touching data or models.
+  Train / Compare Models  independent of Run Pipeline: collects enough chronological raw
+                          files through the API, builds the 24 h early-warning target,
+                          trains and compares models and saves the best one.
+  Manual Prediction       form built from the saved model's real feature names.
+  CSV Prediction          batch scoring of an uploaded CSV with the saved model.
+  Model Health / Reports  raw data source health, chosen model, test performance.
 
 Nothing here is simulated: health values come from real API responses and the
 saved model files.
@@ -24,6 +27,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -58,18 +62,22 @@ from src import eda, theme  # noqa: E402
 from src.config import (  # noqa: E402
     DEFAULT_PLOT_SENSORS,
     HORIZON_MIN,
+    MIN_TRAIN_EVENTS,
     ML_ARTIFACT_NAME,
     ML_LOG_DIR,
     ML_METADATA_NAME,
     ML_METRICS_NAME,
     ML_MODEL_DIR,
+    PIPELINE_FILES_PER_RUN,
     PROCESSED_CSV,
     SENSOR_COLS,
     SENSOR_LABELS,
     STATUS_COL,
     TARGET,
     TIME_COL,
+    TRAIN_CSV,
 )
+from src import run_history, ui_fix  # noqa: E402
 from src.ml.errors import ModelArtifactError, PredictionInputError  # noqa: E402
 from src.ml.logging_utils import LOGGER_ROOT, configure_logging  # noqa: E402
 from src.ml.models import available_models  # noqa: E402
@@ -82,10 +90,9 @@ from src.pipeline import run_pipeline  # noqa: E402
 APP_TITLE = "PumpSensor Predictive Maintenance"
 HORIZON_H = HORIZON_MIN // 60
 LAST_TRAINING_FILE = ac.STATE_DIR / "last_training.json"
-MIN_EVENTS = 4  # failure events needed to train AND cross-validate (3 train + 1 test)
 
 STATUS_ICON = {
-    "OK": "🟢", "HEALTHY": "🟢", "WARN": "🟡", "DEGRADED": "🟡", "FAIL": "🔴", "FAILED": "🔴", "NONE": "⚪",
+    "OK": "🟢", "HEALTHY": "🟢", "SUCCESS": "🟢", "WARN": "🟡", "DEGRADED": "🟡", "FAIL": "🔴", "FAILED": "🔴", "NONE": "⚪",
 }
 STATUS_COLOR = {"OK": "#2e9e6b", "WARN": "#e0a030", "FAIL": "#d9534f"}
 SEVERITY = {"OK": 0, "HEALTHY": 0, "WARN": 1, "DEGRADED": 1, "FAIL": 2, "FAILED": 2}
@@ -165,12 +172,12 @@ def api_status() -> dict:
     return ac.api_health()
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def partition_list() -> dict:
-    """Partitions served by the API (needs the key). Returns {partitions|error}."""
+@st.cache_data(ttl=20, show_spinner=False)
+def raw_file_list() -> dict:
+    """Raw Parquet files as reported by the authenticated API. Returns the listing or {"error": ...}."""
     try:
         boot_api()
-        return {"partitions": ac.check_auth()["partitions"]}
+        return ac.list_raw_files()
     except ac.ApiError as exc:
         return {"error": str(exc)}
 
@@ -192,10 +199,26 @@ def model_paths() -> dict[str, Path]:
 def get_model_bundle() -> tuple[PumpFailurePredictor, dict, dict]:
     paths = model_paths()
     if not paths["artifact"].exists():
-        raise ModelArtifactError("No trained model found. Open 'Train & Compare' and train a model first.")
+        raise ModelArtifactError("No trained model found. Open 'Train / Compare Models' and train a model first.")
     predictor = get_predictor(str(paths["artifact"]), paths["artifact"].stat().st_mtime)
     metadata = read_json(paths["metadata"]) or load_artifact(paths["artifact"]).metadata
     return predictor, metadata, read_json(paths["metrics"])
+
+
+def training_data_path() -> Path | None:
+    """Dataset used for example readings: the Train page's own file, else the last pipeline output."""
+    for path in (TRAIN_CSV, PROCESSED_CSV):
+        if path.exists():
+            return path
+    return None
+
+
+def files_summary(names: list[str]) -> str:
+    """Short text for a list of raw file names, e.g. 'sensor_part_01 … sensor_part_25 (25 files)'."""
+    names = [str(n).replace(".parquet", "") for n in (names or [])]
+    if len(names) <= 3:
+        return ", ".join(names)
+    return f"{names[0]} … {names[-1]} ({len(names)} files)"
 
 
 @st.cache_data(show_spinner=False)
@@ -239,15 +262,21 @@ def sample_rows(path: str, mtime: float, columns: tuple[str, ...]) -> dict:
 current_theme = theme.resolve(st.session_state.get("theme_name", theme.DEFAULT_THEME))
 eda.set_theme(current_theme)
 theme.inject(current_theme)
+ui_fix.inject()  # removes click-blocking animations (must come after the theme)
 
-st.session_state.setdefault("workflow", "home")
+PAGES = [
+    "Run Pipeline",
+    "Run History",
+    "Train / Compare Models",
+    "Manual Prediction",
+    "CSV Prediction",
+    "Model Health / Reports",
+]
 
 with st.sidebar:
     theme.sidebar_brand(APP_TITLE, status="Phase 02")
     st.markdown("### Navigation")
-    if st.button("⌂  Main menu", width="stretch", key="go_home"):
-        st.session_state["workflow"] = "home"
-        st.rerun()
+    page = st.radio("Page", PAGES, key="nav_page", label_visibility="collapsed")
     st.divider()
     st.markdown("### Appearance")
     st.selectbox(
@@ -259,7 +288,14 @@ with st.sidebar:
     st.markdown("### Live status")
     _health = api_status()
     st.caption(f"{'🟢' if _health['online'] else '🔴'} Flask API · {'online' if _health['online'] else 'offline'}")
-    st.caption(f"{'🟢' if PROCESSED_CSV.exists() else '⚪'} Processed data")
+    _listing = raw_file_list()
+    if "error" in _listing:
+        st.caption("🔴 Raw data · unavailable")
+    else:
+        st.caption(f"{STATUS_ICON.get(_listing['source_health'], '⚪')} Raw data · "
+                   f"{_listing['usable_files']}/{_listing['file_count']} files readable")
+    st.caption(f"{'🟢' if PROCESSED_CSV.exists() else '⚪'} Processed data (pipeline)")
+    st.caption(f"{'🟢' if TRAIN_CSV.exists() else '⚪'} Training data")
     st.caption(f"{'🟢' if model_paths()['artifact'].exists() else '⚪'} Trained model")
 
 
@@ -328,14 +364,13 @@ def model_health(metadata: dict, metrics: dict) -> list[dict]:
     })
 
     last_train = read_json(LAST_TRAINING_FILE)
-    last_extract = ac.load_last_report()
-    if last_train and last_extract:
-        fresh = last_train.get("extract_run_id") == last_extract.get("run_id")
+    if last_train:
+        events = int(last_train.get("breakdown_events", 0))
         checks.append({
-            "check": "Model uses the latest extract", "status": "OK" if fresh else "WARN",
-            "detail": ("trained on the latest extract" if fresh else
-                       f"trained on {', '.join(last_train.get('window', []))}; the latest pipeline run used "
-                       f"{', '.join(last_extract.get('window', []))} - retrain to use it"),
+            "check": "Training data holds enough failures",
+            "status": "OK" if events >= MIN_TRAIN_EVENTS else "WARN",
+            "detail": f"{events} failure event(s) in {files_summary(last_train.get('window', [])) or 'the training data'}"
+                      f" · {int(last_train.get('rows', 0)):,} rows",
         })
     return checks
 
@@ -430,12 +465,22 @@ def render_model_results(metadata: dict, metrics: dict) -> None:
 def get_phase01_data() -> dict | None:
     etl = st.session_state.get("etl")
     if not etl:
-        st.info("Run the pipeline first (tab **Run**). Every run extracts a different set of Parquet files.")
+        st.info("Run the pipeline first (button above). Every run extracts a different raw Parquet file.")
         return None
     return etl["result"]
 
 
-def run_pipeline_from_api(months: int, mode: str, custom: list[str], min_events: int, inject: bool, level: float) -> None:
+def run_pipeline_from_api(files_per_run: int, inject: bool, level: float) -> None:
+    """Run Pipeline: API -> next raw file -> validate -> clean -> features. Always writes a history record."""
+    run_id = run_history.new_run_id()
+    t0 = time.perf_counter()
+    record = {
+        "run_id": run_id, "kind": "pipeline", "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "status": "FAILED", "source_files": [], "rows_extracted": 0, "rows_processed": 0, "rows_rejected": 0,
+        "breakdown_events": 0, "extraction_health": "—", "api_latency_ms": None, "duration_s": None,
+        "note": "dirty-data demo (processed file not overwritten)" if inject else "", "error": "",
+    }
+    report = None
     status = st.status("Running pipeline …", expanded=True)
     bar = status.progress(0.0, text="Starting …")
     finished = False
@@ -443,19 +488,24 @@ def run_pipeline_from_api(months: int, mode: str, custom: list[str], min_events:
         def on_progress(frac: float, text: str) -> None:
             bar.progress(min(max(frac, 0.0), 1.0) * 0.7, text=text)
 
-        raw, report = ac.extract_via_api(months=months, mode=mode, custom=custom, min_events=min_events, progress=on_progress)
+        raw, report = ac.extract_pipeline_batch(files_per_run=files_per_run, run_id=run_id, progress=on_progress)
+        record.update(source_files=report["window"], rows_extracted=report["rows"], breakdown_events=report["breakdown_events"],
+                      extraction_health=report["overall_health"], api_latency_ms=report["avg_latency_ms"])
         status.write(
-            f"✅ Extracted **{report['rows']:,}** rows from Parquet files "
-            f"**{', '.join(report['window'])}** · health **{report['overall_health']}**"
+            f"✅ Extracted **{report['rows']:,}** rows from **{', '.join(report['window'])}** "
+            f"· health **{report['overall_health']}** · avg latency {report['avg_latency_ms']:.0f} ms"
         )
         bar.progress(0.75, text="Cleaning, Pydantic validation and feature engineering …")
-        result = run_pipeline(save=False, inject_noise=inject, noise_level=level, make_figs=False, raw_df=raw)
+        result = run_pipeline(save=False, inject_noise=inject, noise_level=level, make_figs=False,
+                              raw_df=raw, trim_after=report["trim_after"])
         final = result["final"]
-        if not inject:  # dirty-data demo must never overwrite the clean training data
+        if not inject:  # dirty-data demo must never overwrite the processed data
             PROCESSED_CSV.parent.mkdir(parents=True, exist_ok=True)
             final.to_csv(PROCESSED_CSV, index=False)
             processed_summary.clear()
             sample_rows.clear()
+        record.update(status="SUCCESS", rows_processed=int(len(final)),
+                      rows_rejected=int(result["report"].get("pydantic_rejected_rows", 0)))
         bar.progress(1.0, text="Done")
         status.write(f"✅ ETL finished · {len(final):,} rows × {final.shape[1]} columns"
                      + ("" if not inject else " (dirty-data demo: processed file NOT overwritten)"))
@@ -464,66 +514,81 @@ def run_pipeline_from_api(months: int, mode: str, custom: list[str], min_events:
         st.session_state["etl_goto"] = "Extraction Health"
         finished = True
     except ac.ApiError as exc:
+        record["error"] = f"API problem: {exc}"
+        record["source_files"] = exc.partial.get("window", record["source_files"])
+        report = report or exc.partial or None
         status.update(label="Extraction failed", state="error")
         st.error(f"API problem: {exc}")
     except Exception as exc:
+        record["error"] = f"{type(exc).__name__}: {exc}"
         status.update(label="Pipeline failed", state="error")
         st.error(f"Pipeline failed: {exc}")
         st.exception(exc)
+    finally:
+        record["duration_s"] = round(time.perf_counter() - t0, 1)
+        try:
+            run_history.add_record(record, report)
+        except Exception as exc:  # history must never break the run itself
+            st.warning(f"The run could not be written to Run History: {exc}")
     if finished:
-        st.rerun()  # jump to the Extraction Health tab (see page_etl_workflow)
+        st.rerun()  # jump to the Extraction Health section
 
 
-def tab_run() -> None:
-    parts = partition_list()
-    if "error" in parts:
-        st.error(parts["error"])
+def run_controls() -> None:
+    """The Run Pipeline button: the user never picks a month or a file."""
+    listing = raw_file_list()
+    if "error" in listing:
+        st.error(listing["error"])
         st.info(
-            "Set `PUMPSENSOR_API_KEY` in the `.env` file (local) or in the app secrets (cloud). "
-            "The Flask API is started automatically when `PUMPSENSOR_API_URL` is local; otherwise start it with "
-            "`python -m src.api`."
+            "Set `PUMPSENSOR_API_KEY` in the `.env` file (local) or in the app secrets (cloud) and make sure the raw "
+            "files `data/raw/sensor_part_01.parquet … sensor_part_25.parquet` exist. The Flask API is started "
+            "automatically when `PUMPSENSOR_API_URL` is local; otherwise start it with `python -m src.api`."
         )
         return
-    partitions = parts["partitions"]
-    labels = [f"{p['year']}-{int(p['month']):02d}" for p in partitions]
+    files = listing["files"]
 
     with st.container(border=True):
-        st.markdown("#### Extraction plan")
-        c1, c2, c3 = st.columns(3)
-        mode = c1.selectbox("Window selection", list(ac.MODES), format_func=ac.MODES.get, key="etl_mode")
-        months = c2.number_input(
-            "Months per run", 1, len(partitions), min(3, len(partitions)), 1, key="etl_months",
-            disabled=mode in ("all", "custom"),
-        )
-        min_events = c3.number_input(
-            "Min. breakdown events", 0, 7, MIN_EVENTS, 1, key="etl_min_events", disabled=mode == "custom",
-            help="The window grows with neighbouring months until it holds this many failures. "
-                 "Training and cross-validation need at least 4.",
-        )
-        custom = st.multiselect("Months", labels, default=labels[:2], key="etl_custom") if mode == "custom" else []
-        with st.expander("Cleaning demonstration (optional)"):
+        st.markdown("#### Next extraction")
+        with st.expander("Advanced options (optional)"):
+            per_run = st.number_input(
+                "Raw files per run", 1, min(5, len(files)), PIPELINE_FILES_PER_RUN, 1, key="etl_files_per_run",
+                help="Consecutive raw files extracted by one run. The default of 1 is enough for ETL and EDA.")
             inject = st.toggle("Simulate dirty data", value=False, key="inject_dirty",
-                               help="Demo only: injects corruption into the extracted data. The clean training file is not overwritten.")
+                               help="Demo only: injects corruption into the extracted data. The processed file is not overwritten.")
             level = st.slider("Noise intensity", 0.5, 3.0, 1.0, 0.1, key="noise_level")
-
+        can_run = True
         try:
-            nxt = ac.preview_window(partitions, int(months), mode, custom)
-            files = [p.get("file", "") for p in nxt]
-            nxt_labels = [f"{p['year']}-{int(p['month']):02d}" for p in nxt]
-            st.caption(f"Next run uses **{', '.join(nxt_labels)}** "
-                       f"({sum(int(p.get('rows', 0)) for p in nxt):,} rows) · files: " + " · ".join(f"`{f}`" for f in files)
-                       + ("" if mode != "random" else "  (random: the actual window is drawn when you press run)"))
+            nxt = ac.preview_next_batch(files, int(per_run))
+            rows = sum(int(f.get("rows") or 0) for f in nxt)
+            st.caption(f"The next run automatically uses **{', '.join(f['file'] for f in nxt)}** · {rows:,} rows · "
+                       f"{nxt[0].get('ts_min', '?')} → {nxt[-1].get('ts_max', '?')}")
         except ac.ApiError as exc:
+            can_run = False
             st.warning(str(exc))
+        st.caption(f"Data source: {badge(listing['source_health'])} · {listing['usable_files']}/{listing['file_count']} raw files readable · "
+                   f"{listing['total_rows']:,} rows · {listing['total_events']} breakdown event(s) in the whole dataset")
+        if listing["corrupt_files"]:
+            st.warning(f"Corrupted raw file(s) are skipped automatically: {', '.join(listing['corrupt_files'])}")
+        if st.button("▶  Run Pipeline", type="primary", width="stretch", key="run_etl", disabled=not can_run):
+            run_pipeline_from_api(int(per_run), bool(inject), float(level))
 
-        if st.button("▶  Run pipeline with new Parquet files", type="primary", width="stretch", key="run_etl"):
-            run_pipeline_from_api(int(months), mode, custom, int(min_events), bool(inject), float(level))
 
-    if not st.session_state.get("etl"):
-        last = ac.load_last_report()
-        if last:
-            st.info(f"Last extraction on disk: run {last['run_id']} · {', '.join(last['window'])} · "
-                    f"{badge(last['overall_health'])}. Run the pipeline to explore it in this session.")
+def pipeline_summary(etl: dict) -> None:
+    """KPI overview of the latest run in this session."""
+    report, result = etl["extract"], etl["result"]
+    theme.kpi_row([
+        ("Source file(s)", f"{len(report['window'])} file(s)", files_summary(report["window"])),
+        ("Extracted rows", f"{report['rows']:,}", f"{report['completeness']:.1%} of expected"),
+        ("Cleaned rows", f"{len(result['final']):,}", f"{int(result['report'].get('rows_removed_total', 0)):,} removed in cleaning"),
+        ("Rejected rows", f"{int(result['report'].get('pydantic_rejected_rows', 0)):,}", "schema validation"),
+        ("Breakdown events", str(report["breakdown_events"]), "in this extract"),
+    ])
+    theme.kpi_row([
+        ("Extraction health", report["overall_health"], f"data source {report['source_health']}"),
+        ("API latency", f"{report['avg_latency_ms']:.0f} ms", f"server time {report['avg_server_ms']:.0f} ms"),
+        ("Processing status", "SUCCESS", f"extraction {report['duration_s']:.1f} s"),
+        ("Run ID", report["run_id"], "recorded in Run History"),
+    ])
 
 
 def tab_extraction_health() -> None:
@@ -535,7 +600,7 @@ def tab_extraction_health() -> None:
     comp = report["completeness"]
     theme.kpi_row([
         ("Extract health", report["overall_health"], f"run {report['run_id']}"),
-        ("Parquet files used", str(len(report["window"])), " · ".join(report["window"])),
+        ("Parquet files used", str(len(report["window"])), files_summary(report["window"])),
         ("Rows received", f"{report['rows']:,}", f"{comp:.1%} of {report['rows_expected']:,} expected"),
         ("Requests", f"{report['requests_total'] - report['requests_failed'] - report['requests_warn']}/{report['requests_total']} OK",
          f"{report['requests_warn']} warn · {report['requests_failed']} failed"),
@@ -543,7 +608,7 @@ def tab_extraction_health() -> None:
     ])
     if report.get("auto_extended_with"):
         st.warning(
-            f"The window was extended with {', '.join(report['auto_extended_with'])} because the chosen months held "
+            f"The window was extended with {', '.join(report['auto_extended_with'])} because the window held "
             f"fewer than the required breakdown events. Final window: {', '.join(report['window'])}."
         )
     st.caption(f"Mode: {report['mode_label']} · API: {report['api_url']}"
@@ -679,33 +744,93 @@ def tab_report() -> None:
         st.dataframe(rejected, width="stretch", hide_index=True)
 
 
-def tab_history() -> None:
-    history = ac.load_state().get("history", [])
-    if not history:
-        st.info("No runs recorded yet.")
+def _delete_selected_history() -> None:
+    removed = run_history.delete_records(st.session_state.get("hist_delete_ids", []))
+    st.session_state["hist_delete_ids"] = []
+    st.session_state["hist_message"] = f"Deleted {removed} history record(s). Data and models were not touched."
+
+
+def _clear_all_history() -> None:
+    removed = run_history.clear_history()
+    st.session_state["hist_delete_ids"] = []
+    st.session_state["hist_confirm_clear"] = False
+    st.session_state["hist_message"] = f"History cleared ({removed} record(s)). Data and models were not touched."
+
+
+def page_run_history() -> None:
+    st.title("Run History")
+    st.caption("Every pipeline and training run is recorded here, successful or failed. Deleting history removes only "
+               "these records: raw files, Parquet files, processed data and trained models are never touched.")
+    if st.session_state.get("hist_message"):
+        st.success(st.session_state.pop("hist_message"))
+    records = run_history.load_history()
+    if not records:
+        st.info("No runs recorded yet. Run the pipeline or train a model first.")
         return
-    frame = pd.DataFrame(history[::-1])
-    frame["window"] = frame["window"].map(lambda w: ", ".join(w))
-    frame = frame.rename(columns={"overall_health": "status"})
-    st.caption("Every run is recorded, so you can see that each one used different Parquet files.")
-    status_table(frame)
+
+    frame = pd.DataFrame(records[::-1])
+    frame["source_files"] = frame["source_files"].map(lambda v: files_summary(v) if isinstance(v, list) else str(v or ""))
+    columns = [c for c in ["run_id", "kind", "started_utc", "status", "source_files", "rows_extracted", "rows_processed",
+                           "rows_rejected", "breakdown_events", "extraction_health", "api_latency_ms", "duration_s", "note", "error"]
+               if c in frame.columns]
+    failed = int((frame["status"] == "FAILED").sum())
+    theme.kpi_row([
+        ("Runs recorded", f"{len(frame)}", "pipeline + training"),
+        ("Successful", f"{len(frame) - failed}", "finished without error"),
+        ("Failed", f"{failed}", "see the error column"),
+    ])
+    status_table(frame[columns], height=min(80 + 36 * len(frame), 520))
+
+    theme.title("Inspect a run")
+    run_id = st.selectbox("Run", [r["run_id"] for r in records[::-1]], key="hist_inspect")
+    chosen = next(r for r in records if r["run_id"] == run_id)
+    if chosen.get("error"):
+        st.error(chosen["error"])
+    stored = run_history.load_report(run_id)
+    if stored:
+        with st.expander("Stored extraction report"):
+            st.json(stored, expanded=False)
+        st.download_button("Download extraction report (JSON)", json.dumps(stored, indent=2, default=str),
+                           f"extract_{run_id}.json", "application/json", key="hist_dl")
+    else:
+        st.caption("No extraction report was stored for this run.")
+
+    theme.title("Delete history")
+    st.multiselect("Select runs to delete", [r["run_id"] for r in records[::-1]], key="hist_delete_ids")
+    c1, c2 = st.columns(2)
+    c1.button("Delete selected runs", on_click=_delete_selected_history, width="stretch", key="hist_del_btn",
+              disabled=not st.session_state.get("hist_delete_ids"))
+    with c2:
+        st.checkbox("I want to delete the whole history", key="hist_confirm_clear")
+        st.button("Clear all history", on_click=_clear_all_history, width="stretch", key="hist_clear_btn",
+                  disabled=not st.session_state.get("hist_confirm_clear"))
 
 
-def page_etl_workflow() -> None:
+def page_run_pipeline() -> None:
     st.title("Run Pipeline")
-    st.caption("Flask API  →  Parquet partitions  →  Extract  →  Clean  →  Validate  →  Transform  →  Explore")
-    sections = ["Run", "Extraction Health", "ETL & EDA", "Before vs After", "Data & Report", "Run History"]
+    st.caption("Raw Parquet file  →  authenticated Flask API  →  Validate  →  Clean  →  Features  →  EDA  →  Processed data")
+    run_controls()
+    etl = st.session_state.get("etl")
+    if not etl:
+        last = ac.load_last_report()
+        if last:
+            st.info(f"Last extraction on disk: run {last['run_id']} · {files_summary(last['window'])} · "
+                    f"{badge(last['overall_health'])}. Run the pipeline to explore a new one in this session.")
+        return
+    pipeline_summary(etl)
+    sections = ["Extraction Health", "ETL & EDA", "Before vs After", "Data & Report"]
     if st.session_state.get("etl_goto"):
         st.session_state["etl_section"] = st.session_state.pop("etl_goto")
-    st.session_state.setdefault("etl_section", "Run")
+    if st.session_state.get("etl_section") not in sections:
+        st.session_state["etl_section"] = sections[0]
     section = st.radio("Sections", sections, horizontal=True, label_visibility="collapsed", key="etl_section")
     st.divider()
-    {"Run": tab_run, "Extraction Health": tab_extraction_health, "ETL & EDA": tab_eda,
-     "Before vs After": tab_before_after, "Data & Report": tab_report, "Run History": tab_history}[section]()
+    {"Extraction Health": tab_extraction_health, "ETL & EDA": tab_eda,
+     "Before vs After": tab_before_after, "Data & Report": tab_report}[section]()
 
 
 # -----------------------------------------------------------------------------
-# Workflow 02 · Train, compare, predict
+# Train, compare, predict
 # -----------------------------------------------------------------------------
 class _UiLogHandler(logging.Handler):
     """Mirror training log lines into a Streamlit placeholder (same script thread)."""
@@ -723,29 +848,114 @@ class _UiLogHandler(logging.Handler):
             pass
 
 
+def run_training(scope: str, selected: list[str], cv_folds: int, n_iter: int, stride: int, recall_target: float) -> None:
+    """Train / Compare: API -> enough chronological raw files -> ETL -> train, compare, persist."""
+    run_id = run_history.new_run_id()
+    t0 = time.perf_counter()
+    record = {
+        "run_id": run_id, "kind": "training", "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "status": "FAILED", "source_files": [], "rows_extracted": 0, "rows_processed": 0, "rows_rejected": 0,
+        "breakdown_events": 0, "extraction_health": "—", "api_latency_ms": None, "duration_s": None, "note": "", "error": "",
+    }
+    report = None
+    status = st.status("Collecting training data through the API …", expanded=True)
+    bar = status.progress(0.0, text="Starting …")
+    holder = status.empty()
+    handler = None
+    try:
+        def on_progress(frac: float, text: str) -> None:
+            bar.progress(min(max(frac, 0.0), 1.0) * 0.5, text=text)
+
+        raw, report = ac.extract_training_data(scope=scope, min_events=MIN_TRAIN_EVENTS, run_id=run_id, progress=on_progress)
+        record.update(source_files=report["window"], rows_extracted=report["rows"], breakdown_events=report["breakdown_events"],
+                      extraction_health=report["overall_health"], api_latency_ms=report["avg_latency_ms"])
+        status.write(f"✅ {report['rows']:,} rows from {files_summary(report['window'])} · "
+                     f"{report['breakdown_events']} breakdown event(s) · health {report['overall_health']}")
+        bar.progress(0.55, text="Cleaning, validating and engineering features (24 h early-warning target) …")
+        etl = run_pipeline(save=False, make_figs=False, raw_df=raw, trim_after=report["trim_after"])
+        final = etl["final"]
+        events = ac.count_events(final[STATUS_COL])
+        record.update(rows_processed=int(len(final)), rows_rejected=int(etl["report"].get("pydantic_rejected_rows", 0)),
+                      breakdown_events=events)
+        if events < MIN_TRAIN_EVENTS:
+            raise ac.InsufficientEventsError(
+                f"Only {events} breakdown event(s) remain after cleaning and validation; at least {MIN_TRAIN_EVENTS} are "
+                "needed to train and cross-validate. No model was trained.")
+        TRAIN_CSV.parent.mkdir(parents=True, exist_ok=True)
+        temp_csv = TRAIN_CSV.with_name(TRAIN_CSV.name + ".tmp")
+        final.to_csv(temp_csv, index=False)
+        temp_csv.replace(TRAIN_CSV)
+        processed_summary.clear()
+        sample_rows.clear()
+        status.write(f"✅ Training dataset ready · {len(final):,} rows · {events} event(s) · target = breakdown within {HORIZON_H} h")
+
+        bar.progress(0.65, text="Training and comparing models …")
+        cfg = TrainConfig(data_path=TRAIN_CSV, model_dir=ML_MODEL_DIR, models=list(selected), cv_folds=int(cv_folds),
+                          n_iter=int(n_iter), search_stride=int(stride), recall_target=float(recall_target))
+        configure_logging(ML_LOG_DIR / "ml_training.log")
+        handler = _UiLogHandler(holder)
+        logging.getLogger(LOGGER_ROOT).addHandler(handler)
+        result = train_and_evaluate(cfg)
+        label = result["metadata"].get("model_label")
+        LAST_TRAINING_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LAST_TRAINING_FILE.write_text(json.dumps({
+            "trained_at_utc": result["metadata"].get("trained_at_utc"), "extract_run_id": run_id,
+            "window": report["window"], "scope": scope, "rows": int(len(final)), "breakdown_events": events,
+            "recall_target": float(recall_target), "seconds": round(time.perf_counter() - t0, 1),
+        }, indent=2), encoding="utf-8")
+        get_predictor.clear()
+        record.update(status="SUCCESS", note=f"best model: {label}")
+        bar.progress(1.0, text="Done")
+        status.update(label=f"Training finished in {time.perf_counter() - t0:.0f} s · best: {label}", state="complete", expanded=False)
+    except ac.InsufficientEventsError as exc:
+        record["error"] = str(exc)
+        record["source_files"] = exc.partial.get("window", record["source_files"])
+        report = report or exc.partial or None
+        status.update(label="Not enough breakdown events", state="error")
+        st.error(str(exc))
+    except ac.ApiError as exc:
+        record["error"] = f"API problem: {exc}"
+        record["source_files"] = exc.partial.get("window", record["source_files"])
+        report = report or exc.partial or None
+        status.update(label="Extraction failed", state="error")
+        st.error(f"API problem: {exc}")
+    except Exception as exc:
+        record["error"] = f"{type(exc).__name__}: {exc}"
+        status.update(label="Training failed", state="error")
+        st.error(f"Training failed: {exc}")
+        st.exception(exc)
+    finally:
+        if handler is not None:
+            logging.getLogger(LOGGER_ROOT).removeHandler(handler)
+        record["duration_s"] = round(time.perf_counter() - t0, 1)
+        try:
+            run_history.add_record(record, report)
+        except Exception as exc:
+            st.warning(f"The run could not be written to Run History: {exc}")
+
+
 def tab_train() -> None:
-    summary = processed_summary(str(PROCESSED_CSV), PROCESSED_CSV.stat().st_mtime) if PROCESSED_CSV.exists() else {}
-    last_extract = ac.load_last_report()
+    last = read_json(LAST_TRAINING_FILE)
+    summary = processed_summary(str(TRAIN_CSV), TRAIN_CSV.stat().st_mtime) if TRAIN_CSV.exists() else {}
 
     theme.title("Training data")
-    if not summary or "error" in summary:
-        st.error("No processed dataset yet. Open **Run Pipeline** from the main menu and run it first - "
-                 "the models train on the data of the latest run.")
-        return
-    ok_events = summary["events"] >= MIN_EVENTS
-    theme.kpi_row([
-        ("Source", "Flask API → Parquet", f"run {last_extract.get('run_id', '—')}"),
-        ("Parquet files", ", ".join(last_extract.get("window", [])) or "—", f"extract {last_extract.get('overall_health', '—')}"),
-        ("Rows", f"{summary['rows']:,}", "processed dataset"),
-        ("Breakdown events", str(summary["events"]), "needs at least 4 for CV"),
-        ("Failure-window rate", f"{summary['positive_rate']:.2%}", "share of positive rows"),
-    ])
-    if not ok_events:
-        st.warning(f"Only {summary['events']} breakdown event(s) in this data: training cannot cross-validate. "
-                   "Run the pipeline again with more months or a higher minimum number of events.")
+    st.caption("Training collects its own data through the authenticated API and does not depend on Run Pipeline. "
+               f"It combines consecutive raw files in chronological order and needs at least {MIN_TRAIN_EVENTS} breakdown events "
+               "(3 to train, 1 to test); otherwise it stops with an error instead of training an unreliable model.")
+    if summary and "error" not in summary:
+        theme.kpi_row([
+            ("Raw files used", str(len(last.get("window", []))) or "—", files_summary(last.get("window", [])) or "—"),
+            ("Rows", f"{summary['rows']:,}", "training dataset"),
+            ("Breakdown events", str(summary["events"]), f"needs at least {MIN_TRAIN_EVENTS}"),
+            ("Failure-window rate", f"{summary['positive_rate']:.2%}", f"breakdown within {HORIZON_H} h"),
+            ("Collected", str(last.get("trained_at_utc", "—"))[:16].replace("T", " "), "last training run"),
+        ])
+    else:
+        st.info("No training dataset yet. Press the button below: the data is collected automatically.")
 
     defaults = TrainConfig()
     with st.form("train_form"):
+        scope = st.radio("Raw files used for training", list(ac.TRAIN_SCOPES), format_func=ac.TRAIN_SCOPES.get, key="train_scope")
         selected = st.multiselect("Models to compare", available_models(),
                                   default=[m for m in defaults.models if m in available_models()])
         c1, c2, c3, c4 = st.columns(4)
@@ -755,53 +965,27 @@ def tab_train() -> None:
         recall_target = c4.slider("Recall target", 0.30, 0.95, 0.60, 0.05,
                                   help="The alert threshold is the most precise one that still reaches this recall on out-of-fold "
                                        "training predictions. 0.90 usually forces a threshold near 0 (everything flagged).")
-        go = st.form_submit_button("🚀  Train, compare and choose the best model", type="primary", width="stretch")
+        go = st.form_submit_button("🚀  Train / Compare Models", type="primary", width="stretch")
 
     if go:
         if not selected:
             st.error("Select at least one model.")
-        elif not ok_events:
-            st.error("Not enough breakdown events to train. See the warning above.")
         else:
-            cfg = TrainConfig(data_path=PROCESSED_CSV, model_dir=ML_MODEL_DIR, models=list(selected), cv_folds=int(cv_folds),
-                              n_iter=int(n_iter), search_stride=int(stride), recall_target=float(recall_target))
-            status = st.status("Training models …", expanded=True)
-            holder = status.empty()
-            configure_logging(ML_LOG_DIR / "ml_training.log")
-            handler = _UiLogHandler(holder)
-            logging.getLogger(LOGGER_ROOT).addHandler(handler)
-            started = time.perf_counter()
-            try:
-                result = train_and_evaluate(cfg)
-                LAST_TRAINING_FILE.parent.mkdir(parents=True, exist_ok=True)
-                LAST_TRAINING_FILE.write_text(json.dumps({
-                    "trained_at_utc": result["metadata"].get("trained_at_utc"),
-                    "extract_run_id": last_extract.get("run_id"), "window": last_extract.get("window", []),
-                    "recall_target": float(recall_target), "seconds": round(time.perf_counter() - started, 1),
-                }, indent=2), encoding="utf-8")
-                get_predictor.clear()
-                status.update(label=f"Training finished in {time.perf_counter() - started:.0f} s · best: "
-                                    f"{result['metadata'].get('model_label')}", state="complete", expanded=False)
-            except Exception as exc:
-                status.update(label="Training failed", state="error")
-                st.error(f"Training failed: {exc}")
-                st.exception(exc)
-            finally:
-                logging.getLogger(LOGGER_ROOT).removeHandler(handler)
+            run_training(scope, list(selected), int(cv_folds), int(n_iter), int(stride), float(recall_target))
 
     paths = model_paths()
     if paths["artifact"].exists() and paths["metadata"].exists():
         st.divider()
         render_model_results(read_json(paths["metadata"]), read_json(paths["metrics"]))
     else:
-        st.info("No trained model yet. Press the button above.")
+        st.info("No trained model yet.")
 
 
 def _model_banner(metadata: dict) -> None:
     last = read_json(LAST_TRAINING_FILE)
     st.caption(
         f"Predicting with **{metadata.get('model_label', 'model')}** (best of the comparison) · "
-        f"trained on {', '.join(last.get('window', [])) or 'saved data'} · "
+        f"trained on {files_summary(last.get('window', [])) or 'saved data'} · "
         f"horizon: next {HORIZON_H} h · model estimate, not a safety guarantee"
     )
 
@@ -809,6 +993,13 @@ def _model_banner(metadata: dict) -> None:
 def _default_threshold(metadata: dict) -> float:
     saved = safe_float(metadata.get("decision_threshold"), 0.5)
     return saved if saved >= 0.01 else 0.5
+
+
+def show_expected_features(columns: list[str]) -> None:
+    """List the exact feature names (and order) the saved model expects."""
+    with st.expander(f"Expected model features ({len(columns)})"):
+        st.code(", ".join(columns), language="text")
+        st.caption("Names and order come from the saved model, not from this page.")
 
 
 def tab_manual() -> None:
@@ -819,7 +1010,9 @@ def tab_manual() -> None:
         return
     _model_banner(metadata)
     columns = predictor.input_columns
-    samples = sample_rows(str(PROCESSED_CSV), PROCESSED_CSV.stat().st_mtime, tuple(columns)) if PROCESSED_CSV.exists() else {}
+    show_expected_features(columns)
+    data_path = training_data_path()
+    samples = sample_rows(str(data_path), data_path.stat().st_mtime, tuple(columns)) if data_path else {}
 
     for column in columns:
         st.session_state.setdefault(f"manual_{column}", float(samples.get("Typical healthy reading", {}).get(column, 0.0) or 0.0))
@@ -870,10 +1063,12 @@ def tab_csv() -> None:
         return
     _model_banner(metadata)
     columns = predictor.input_columns
+    show_expected_features(columns)
 
     template = pd.DataFrame(columns=columns)
-    if PROCESSED_CSV.exists():
-        samples = sample_rows(str(PROCESSED_CSV), PROCESSED_CSV.stat().st_mtime, tuple(columns))
+    data_path = training_data_path()
+    if data_path:
+        samples = sample_rows(str(data_path), data_path.stat().st_mtime, tuple(columns))
         template = pd.DataFrame(list(samples.values()), columns=columns)
     st.download_button("Download CSV template (required columns + example rows)", template.to_csv(index=False),
                        "pumpsensor_template.csv", "text/csv")
@@ -893,6 +1088,17 @@ def tab_csv() -> None:
     if missing:
         st.error(f"Missing {len(missing)} required column(s): {', '.join(missing[:15])}{' …' if len(missing) > 15 else ''}")
         return
+    extra = [c for c in frame.columns if c not in columns]
+    if extra:
+        st.info(f"{len(extra)} extra column(s) are not model features: {', '.join(extra[:8])}{' …' if len(extra) > 8 else ''}")
+    values = frame[columns]
+    numeric = values.apply(pd.to_numeric, errors="coerce")
+    invalid_cells = int((numeric.isna() & values.notna()).sum().sum())
+    empty_cells = int(values.isna().sum().sum())
+    if invalid_cells:
+        st.warning(f"{invalid_cells:,} cell(s) in the feature columns are not numeric. They are treated as invalid by the model pipeline.")
+    if empty_cells:
+        st.warning(f"{empty_cells:,} feature value(s) are empty. The saved preprocessing decides how missing values are handled.")
     if st.button("Run batch prediction", type="primary", width="stretch", key="run_batch"):
         try:
             with st.spinner(f"Scoring {len(frame):,} rows …"):
@@ -917,22 +1123,41 @@ def tab_csv() -> None:
         st.download_button("Download predictions (CSV)", out.to_csv(index=False), "pumpsensor_predictions.csv", "text/csv", type="primary")
 
 
+def render_source_health() -> None:
+    """Health of the raw Parquet data source, as reported by the authenticated API."""
+    theme.title("Raw data source (Flask API)")
+    listing = raw_file_list()
+    if "error" in listing:
+        st.error(listing["error"])
+        return
+    theme.kpi_row([
+        ("Source health", listing["source_health"], f"{listing['usable_files']}/{listing['file_count']} files readable"),
+        ("Rows", f"{listing['total_rows']:,}", "all raw files"),
+        ("Breakdown events", str(listing["total_events"]), "whole dataset"),
+        ("Discovery time", f"{listing['response_ms']:.0f} ms", f"round trip {listing['latency_ms']:.0f} ms"),
+    ])
+    table = pd.DataFrame(listing["files"])
+    wanted = ["file", "rows", "ts_min", "ts_max", "events", "gap_from_previous_min", "status", "error"]
+    status_table(table[[c for c in wanted if c in table.columns]], height=min(80 + 36 * len(table), 560))
+
+
 def tab_health() -> None:
+    render_source_health()
     paths = model_paths()
     if not paths["artifact"].exists():
-        st.info("No trained model yet.")
-        return
-    metadata, metrics = read_json(paths["metadata"]), read_json(paths["metrics"])
-    render_model_results(metadata, metrics)
+        st.info("No trained model yet. Open **Train / Compare Models**.")
+    else:
+        render_model_results(read_json(paths["metadata"]), read_json(paths["metrics"]))
 
     theme.title("Files and services")
     api = api_status()
     rows = [{"component": "Flask API", "status": "OK" if api["online"] else "FAIL",
              "detail": f"{ac.api_url()} · {api['latency_ms']} ms" if api["online"] else (api.get("error") or "offline")}]
-    for label, path in [("Processed dataset", PROCESSED_CSV), ("Model artifact", paths["artifact"]),
-                        ("Model metadata", paths["metadata"]), ("Evaluation metrics", paths["metrics"])]:
-        rows.append({"component": label, "status": "OK" if path.exists() else "FAIL",
-                     "detail": f"{path.name} · {path.stat().st_size / 1_048_576:.2f} MB" if path.exists() else f"{path.name} missing"})
+    for label, path in [("Processed data (Run Pipeline)", PROCESSED_CSV), ("Training data", TRAIN_CSV),
+                        ("Model artifact", paths["artifact"]), ("Model metadata", paths["metadata"]),
+                        ("Evaluation metrics", paths["metrics"])]:
+        rows.append({"component": label, "status": "OK" if path.exists() else "WARN",
+                     "detail": f"{path.name} · {path.stat().st_size / 1_048_576:.2f} MB" if path.exists() else f"{path.name} not created yet"})
     status_table(pd.DataFrame(rows))
 
     log_path = ML_LOG_DIR / "ml_training.log"
@@ -941,61 +1166,41 @@ def tab_health() -> None:
             st.code("\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-100:]), language="text")
 
 
-def page_model_workflow() -> None:
-    st.title("Train Model & Predict")
-    st.caption("Latest pipeline data  →  Train & compare models  →  Best model  →  Predict")
-    sections = ["1 · Train & Compare", "2 · Manual Prediction", "3 · CSV Prediction", "4 · Model Health"]
-    section = st.radio("Sections", sections, horizontal=True, label_visibility="collapsed", key="model_section")
-    st.divider()
-    {sections[0]: tab_train, sections[1]: tab_manual, sections[2]: tab_csv, sections[3]: tab_health}[section]()
+def page_train() -> None:
+    st.title("Train / Compare Models")
+    st.caption("Authenticated Flask API  →  enough chronological raw files  →  ETL + 24 h target  →  train & compare  →  best model saved")
+    tab_train()
 
 
-# -----------------------------------------------------------------------------
-# Main menu
-# -----------------------------------------------------------------------------
-def page_home() -> None:
-    theme.banner(APP_TITLE, "PHASE 02",
-                 subtitle="Extract sensor data through the Flask API, run ETL and EDA, then train, compare and use failure-risk models.")
-    api = api_status()
-    last = ac.load_last_report()
-    paths = model_paths()
-    metadata = read_json(paths["metadata"]) if paths["artifact"].exists() else {}
-    metrics = read_json(paths["metrics"]) if metadata else {}
-    health = worst([c["status"] for c in model_health(metadata, metrics)]) if metadata else "NONE"
+def page_manual() -> None:
+    st.title("Manual Prediction")
+    st.caption("Uses the saved model and its saved preprocessing. Nothing is retrained here.")
+    tab_manual()
 
-    theme.kpi_row([
-        ("Flask API", "ONLINE" if api["online"] else "OFFLINE", f"{api['latency_ms']} ms" if api["online"] else "start with python -m src.api"),
-        ("Latest extract", last.get("overall_health", "NONE"), (", ".join(last.get("window", [])) or "no run yet")),
-        ("Best model", metadata.get("model_label", "not trained"), f"version {metadata.get('model_version', '—')}" if metadata else "train in option 02"),
-        ("Model health", health, "from saved evaluation" if metadata else "—"),
-    ])
-    st.markdown("## Choose what to do")
-    left, right = st.columns(2, gap="large")
-    with left, st.container(border=True):
-        st.markdown("### 01  ·  Run Pipeline")
-        st.write("Every run extracts a **different window of Parquet files** through your Flask API, then cleans, validates and "
-                 "explores it, so ETL and EDA change from run to run.")
-        st.markdown("- Rotating / random / custom Parquet windows\n- Health of every extract request\n"
-                    "- Cleaning, Pydantic validation, features\n- EDA and before / after comparison")
-        if st.button("Open Run Pipeline  →", key="open_etl", type="primary", width="stretch"):
-            st.session_state["workflow"] = "etl"
-            st.rerun()
-    with right, st.container(border=True):
-        st.markdown("### 02  ·  Train Model & Predict")
-        st.write("Train several models on the latest run's data, compare them, let the app pick the best one, then predict "
-                 "from manual sensor input or an uploaded CSV file.")
-        st.markdown("- Model comparison and chosen best model\n- Model health checks\n"
-                    "- Manual sensor-input prediction\n- CSV batch prediction")
-        if st.button("Open Train & Predict  →", key="open_model", type="primary", width="stretch"):
-            st.session_state["workflow"] = "model"
-            st.rerun()
-    st.divider()
-    st.caption("Flask API → Parquet files → ETL & EDA → processed data → model comparison → best model → predictions")
 
+def page_csv() -> None:
+    st.title("CSV Prediction")
+    st.caption("Upload sensor readings and score them with the saved model. Nothing is retrained here.")
+    tab_csv()
+
+
+def page_health() -> None:
+    st.title("Model Health / Reports")
+    st.caption("Raw data source, chosen model, held-out performance and file status.")
+    tab_health()
+
+
+PAGE_FUNCTIONS = {
+    "Run Pipeline": page_run_pipeline,
+    "Run History": page_run_history,
+    "Train / Compare Models": page_train,
+    "Manual Prediction": page_manual,
+    "CSV Prediction": page_csv,
+    "Model Health / Reports": page_health,
+}
 
 try:
-    workflow = st.session_state.get("workflow", "home")
-    {"home": page_home, "etl": page_etl_workflow, "model": page_model_workflow}.get(workflow, page_home)()
+    PAGE_FUNCTIONS[page]()
 except Exception as exc:
     st.error("The selected page hit an unexpected error.")
     st.exception(exc)
