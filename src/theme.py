@@ -11,11 +11,13 @@ How it works
   * every colour is a CSS variable (--pf-*) written to :root for the chosen theme, so a theme
     switch cross-fades (all surfaces have colour transitions)
   * the matplotlib charts (src/eda.py THEMES) use the same keys, so charts blend into the cards
-  * motion = CSS (hover glow, button sheen, gauge ring, aurora background, sliding tab thumb)
+  * motion = CSS (hover glow, button sheen, gauge ring, soft ambient background, sliding tab thumb)
     plus ONE script, assets/motion.js, driven by GSAP: staggered scroll reveals, smooth cursor ring,
     scroll-progress bar, KPI count-up, cursor spotlight, button ripple and a click-to-explain glossary.
     GSAP is read from assets/vendor/gsap.min.js when present, otherwise from cdnjs. If the script is
     blocked the page still works - panels simply appear without animating.
+  * buttons: default = brand-filled, type="primary" = emphasised (accent ring), type="tertiary" = quiet ghost;
+    hover / pressed / keyboard-focus / disabled are all styled, and touch screens get no sticky hover-lift.
   * everything respects prefers-reduced-motion.
 
 Pair this file with .streamlit/config.toml (base = "dark", primaryColor = BASE_PRIMARY): sliders
@@ -164,8 +166,12 @@ def _root_vars(name: str) -> str:
 # STYLESHEET
 # ============================================================
 
+_FONT_IMPORT = "@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700&display=swap');\n"
+
+# every kind of Streamlit button: st.button, st.download_button, st.form_submit_button, st.link_button
+_BTN = ':is(.stButton, .stDownloadButton, [data-testid="stFormSubmitButton"], [data-testid="stLinkButton"]) :is(button, a)'
+
 _CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700&display=swap');
 @property --glow { syntax: '<number>'; inherits: false; initial-value: 0; }
 
 @keyframes pfRise   { from { opacity: 0; transform: translateY(16px) scale(.99); } to { opacity: 1; transform: none; } }
@@ -193,18 +199,17 @@ html, body, .stApp, [data-testid="stMarkdownContainer"], label, button, input, t
 }
 .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 { font-family: 'Sora', 'Manrope', system-ui, sans-serif; letter-spacing: -.01em; }
 .stApp::before {
-    content: ""; position: fixed; inset: -20vmax; z-index: -2; pointer-events: none; will-change: transform;
+    content: ""; position: fixed; inset: -20vmax; z-index: -2; pointer-events: none;
     background:
-        radial-gradient(38vmax 38vmax at 12% 8%,  rgba(var(--pf-acc-rgb), .17), transparent 62%),
-        radial-gradient(34vmax 34vmax at 92% 18%, rgba(var(--pf-brand-rgb), .20), transparent 62%),
-        radial-gradient(44vmax 44vmax at 62% 105%, rgba(var(--pf-acc-rgb), .09), transparent 62%);
-    animation: pfAurora 26s ease-in-out infinite alternate;
+        radial-gradient(38vmax 38vmax at 12% 8%,  rgba(var(--pf-acc-rgb), .12), transparent 62%),
+        radial-gradient(34vmax 34vmax at 92% 18%, rgba(var(--pf-brand-rgb), .13), transparent 62%),
+        radial-gradient(44vmax 44vmax at 62% 105%, rgba(var(--pf-acc-rgb), .06), transparent 62%);
 }
 .stApp::after {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background-image:
-        linear-gradient(rgba(var(--pf-fg-rgb), .045) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(var(--pf-fg-rgb), .045) 1px, transparent 1px);
+        linear-gradient(rgba(var(--pf-fg-rgb), .03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(var(--pf-fg-rgb), .03) 1px, transparent 1px);
     background-size: 46px 46px;
     -webkit-mask-image: radial-gradient(120% 70% at 50% 0%, #000 0%, transparent 72%);
             mask-image: radial-gradient(120% 70% at 50% 0%, #000 0%, transparent 72%);
@@ -248,7 +253,7 @@ code { color: var(--pf-ok-fg) !important; background: rgba(var(--pf-acc-rgb), .1
     flex: none; width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; color: #fff;
     background: linear-gradient(140deg, var(--pf-brand), var(--pf-accent)); box-shadow: 0 10px 22px -10px rgba(var(--pf-acc-rgb), .9);
 }
-.pf-mark svg { width: 28px; height: 28px; color: #fff !important; animation: pfSpin 24s linear infinite; }
+.pf-mark svg { width: 28px; height: 28px; color: #fff !important; }
 .pf-brand-t { font-family: 'Sora', sans-serif; font-size: 1.02rem; font-weight: 600; line-height: 1.25; color: var(--pf-fg) !important; }
 .pf-brand-s { display: flex; align-items: center; gap: .45rem; margin-top: .3rem; font-size: .74rem; color: var(--pf-muted) !important; }
 .pf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pf-ok-fg); animation: pfPulse 2.2s ease-out infinite; }
@@ -305,22 +310,82 @@ code { color: var(--pf-ok-fg) !important; background: rgba(var(--pf-acc-rgb), .1
 [data-testid="stCheckbox"] label[data-rac] > span + div { filter: hue-rotate(var(--pf-hue)); transition: background .3s ease; }
 
 /* ============ buttons ============ */
-.stButton > button, .stDownloadButton > button {
-    position: relative; overflow: hidden; border-radius: 10px; font-weight: 600; letter-spacing: .01em;
+/* default = brand-filled main action | type="primary" = emphasised | type="tertiary" = quiet ghost */
+@BTN {
+    position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+    min-height: 2.7rem; padding: .5rem 1.15rem; border-radius: 10px; font-weight: 600; letter-spacing: .01em;
+    text-decoration: none !important; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
     background: linear-gradient(135deg, var(--pf-brand), var(--pf-brand-hi)) !important;
-    border: 1px solid rgba(255,255,255,.12) !important;
-    box-shadow: 0 10px 22px -14px rgba(var(--pf-acc-rgb), .9), inset 0 1px 0 rgba(255,255,255,.16);
-    transition: transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .3s ease, filter .3s ease;
+    border: 1px solid rgba(255,255,255,.14) !important;
+    box-shadow: 0 6px 16px -10px rgba(var(--pf-acc-rgb), .85), inset 0 1px 0 rgba(255,255,255,.14);
+    transition: transform .2s var(--pf-ease), box-shadow .25s ease, filter .25s ease, background .25s ease, border-color .25s ease;
 }
-.stButton > button *, .stDownloadButton > button * { color: #FFFFFF !important; position: relative; z-index: 1; }
-.stButton > button::after, .stDownloadButton > button::after {
-    content: ""; position: absolute; inset: 0; transform: translateX(-120%);
-    background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.28) 50%, transparent 70%);
+@BTN, @BTN * { color: #FFFFFF !important; }
+@BTN * { position: relative; z-index: 1; }
+@BTN p { margin: 0; }
+@BTN::after {
+    content: ""; position: absolute; inset: 0; transform: translateX(-120%); pointer-events: none;
+    background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.24) 50%, transparent 70%);
 }
-.stButton > button:hover, .stDownloadButton > button:hover { transform: translateY(-2px); box-shadow: 0 18px 28px -14px rgba(var(--pf-acc-rgb), 1), inset 0 1px 0 rgba(255,255,255,.2); filter: brightness(1.08); }
-.stButton > button:hover::after, .stDownloadButton > button:hover::after { animation: pfSheen .8s cubic-bezier(.2,.7,.2,1); }
-.stButton > button:active, .stDownloadButton > button:active { transform: translateY(0) scale(.97); }
+@BTN:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 14px 24px -14px rgba(var(--pf-acc-rgb), 1), inset 0 1px 0 rgba(255,255,255,.2); filter: brightness(1.08); }
+@BTN:hover:not(:disabled)::after { animation: pfSheen .8s cubic-bezier(.2,.7,.2,1); }
+@BTN:active:not(:disabled) { transform: translateY(0) scale(.98); filter: brightness(.96); box-shadow: 0 3px 8px -6px rgba(var(--pf-acc-rgb), .9), inset 0 1px 2px rgba(0,0,0,.25); }
+@BTN:focus-visible { outline: 2px solid var(--pf-accent) !important; outline-offset: 3px; }
 .pf-ripple { position: absolute; border-radius: 50%; pointer-events: none; background: rgba(255,255,255,.6); animation: pfRipple .65s ease-out forwards; }
+
+/* primary: same brand fill, plus an accent ring so it reads as THE action on the page */
+@BTN:is([kind="primary"], [data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"]) {
+    background: linear-gradient(135deg, var(--pf-brand-hi), var(--pf-brand)) !important;
+    border-color: rgba(var(--pf-acc-rgb), .75) !important;
+    box-shadow: 0 0 0 1px rgba(var(--pf-acc-rgb), .35), 0 10px 22px -10px rgba(var(--pf-acc-rgb), .95), inset 0 1px 0 rgba(255,255,255,.18);
+}
+
+/* tertiary: text-only button for low-priority actions */
+@BTN:is([kind="tertiary"], [data-testid="stBaseButton-tertiary"]) {
+    background: transparent !important; border-color: transparent !important; box-shadow: none; min-height: 2.4rem;
+}
+@BTN:is([kind="tertiary"], [data-testid="stBaseButton-tertiary"]), @BTN:is([kind="tertiary"], [data-testid="stBaseButton-tertiary"]) * { color: var(--pf-accent) !important; }
+@BTN:is([kind="tertiary"], [data-testid="stBaseButton-tertiary"])::after { display: none; }
+@BTN:is([kind="tertiary"], [data-testid="stBaseButton-tertiary"]):hover:not(:disabled) { background: rgba(var(--pf-acc-rgb), .14) !important; box-shadow: none; filter: none; transform: none; }
+
+/* disabled: clearly inert, no hover feedback, no pointer */
+@BTN:disabled, @BTN[disabled], @BTN[aria-disabled="true"] {
+    background: rgba(var(--pf-fg-rgb), .07) !important; border: 1px solid var(--pf-border) !important;
+    box-shadow: none; filter: none; transform: none; cursor: not-allowed; pointer-events: auto;
+}
+@BTN:disabled *, @BTN[disabled] *, @BTN[aria-disabled="true"] *, @BTN:disabled, @BTN[disabled], @BTN[aria-disabled="true"] { color: var(--pf-muted) !important; }
+@BTN:disabled::after, @BTN[disabled]::after, @BTN[aria-disabled="true"]::after { display: none; }
+
+/* popover trigger (st.popover) is a quiet outlined button */
+[data-testid="stPopover"] button {
+    min-height: 2.7rem; border-radius: 10px; font-weight: 600; cursor: pointer;
+    background: var(--pf-card) !important; border: 1px solid var(--pf-border) !important;
+    transition: border-color .25s ease, background-color .25s ease, transform .2s var(--pf-ease);
+}
+[data-testid="stPopover"] button:hover { border-color: var(--pf-accent) !important; background: rgba(var(--pf-acc-rgb), .10) !important; }
+[data-testid="stPopover"] button:active { transform: scale(.98); }
+
+/* touch screens: bigger hit area, and no hover-lift that sticks after a tap */
+@media (hover: none) {
+    @BTN:hover:not(:disabled) { transform: none; filter: none; }
+    @BTN::after { display: none; }
+}
+@media (max-width: 900px) { @BTN { min-height: 2.9rem; } }
+
+/* ============ labels, forms, tabs, metrics, disabled inputs ============ */
+[data-testid="stWidgetLabel"] p { font-size: .84rem; font-weight: 600; letter-spacing: .01em; }
+[data-testid="stForm"] { background: var(--pf-card); border: 1px solid var(--pf-border); border-radius: 14px; padding: 1.1rem 1.2rem; transition: background-color .5s ease, border-color .5s ease; }
+[data-testid="stMetric"] { background: var(--pf-card); border: 1px solid var(--pf-border); border-radius: 14px; padding: .9rem 1.1rem; box-shadow: var(--pf-shadow); }
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * { color: var(--pf-muted) !important; font-weight: 600; }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * { font-family: 'Sora', sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+[data-baseweb="tab-list"] { gap: .25rem; border-bottom: 1px solid var(--pf-border); }
+button[data-baseweb="tab"] { background: transparent !important; border-radius: 8px 8px 0 0; padding: .55rem 1rem; cursor: pointer; transition: background-color .2s ease; }
+button[data-baseweb="tab"]:hover { background: rgba(var(--pf-acc-rgb), .10) !important; }
+button[data-baseweb="tab"] p { font-size: .88rem; font-weight: 600; color: var(--pf-muted) !important; transition: color .2s ease; }
+button[data-baseweb="tab"][aria-selected="true"] p, button[data-baseweb="tab"]:hover p { color: var(--pf-accent) !important; }
+[data-baseweb="tab-highlight"] { background: var(--pf-accent) !important; height: 3px; border-radius: 3px; }
+[data-baseweb="tab-border"] { background: transparent !important; }
+input:disabled, textarea:disabled, [data-baseweb="select"] [aria-disabled="true"], [data-baseweb="input"][aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 
 /* ============ navigation + radios (segmented control) ============ */
 [data-testid="stRadio"] [role="radiogroup"] {
@@ -368,7 +433,7 @@ code { color: var(--pf-ok-fg) !important; background: rgba(var(--pf-acc-rgb), .1
 .pf-banner::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 38%, rgba(255,255,255,.2) 50%, transparent 62%); animation: pfSheen 1.8s .5s cubic-bezier(.2,.7,.2,1) both; }
 .pf-banner .l { display: flex; align-items: center; gap: 1rem; }
 .pf-banner .mark { width: 50px; height: 50px; border-radius: 14px; display: grid; place-items: center; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.24); backdrop-filter: blur(6px); }
-.pf-banner .mark svg { width: 30px; height: 30px; color: #fff !important; animation: pfSpin 24s linear infinite; }
+.pf-banner .mark svg { width: 30px; height: 30px; color: #fff !important; }
 .pf-banner .t { font-family: 'Sora', sans-serif; font-size: 1.6rem; font-weight: 700; color: #FFFFFF !important; letter-spacing: -.02em; line-height: 1.15; }
 .pf-banner .sub { margin-top: .3rem; font-size: .84rem; color: rgba(255,255,255,.82) !important; }
 .pf-banner .r { display: flex; gap: .6rem; flex-wrap: wrap; justify-content: flex-end; }
@@ -383,7 +448,7 @@ code { color: var(--pf-ok-fg) !important; background: rgba(var(--pf-acc-rgb), .1
     transition: --glow .4s ease, transform .4s cubic-bezier(.2,.8,.2,1), border-color .3s ease, box-shadow .4s ease, background-color .5s ease;
 }
 .pf-kpi::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; transform-origin: left; background: linear-gradient(90deg, var(--pf-brand-hi), var(--pf-accent)); animation: pfGrow 1s .25s cubic-bezier(.16,1,.3,1) backwards; }
-.pf-kpi:hover { --glow: 1; transform: translateY(-5px); border-color: rgba(var(--pf-acc-rgb), .55); box-shadow: 0 26px 40px -28px rgba(var(--pf-acc-rgb), 1); }
+.pf-kpi:hover { --glow: 1; transform: translateY(-3px); border-color: rgba(var(--pf-acc-rgb), .55); box-shadow: 0 26px 40px -28px rgba(var(--pf-acc-rgb), 1); }
 .pf-kpi .l { font-size: .86rem; font-weight: 600; color: var(--pf-muted) !important; }
 .pf-kpi .v { font-family: 'Sora', sans-serif; font-size: 2.05rem; font-weight: 600; color: var(--pf-fg) !important; line-height: 1.35; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .pf-kpi .s { font-size: .76rem; color: var(--pf-muted) !important; }
@@ -438,7 +503,7 @@ code { color: var(--pf-ok-fg) !important; background: rgba(var(--pf-acc-rgb), .1
 .pf-result .d { font-size: .86rem; margin-top: .35rem; opacity: .92; line-height: 1.6; }
 .pf-result.ok   { background: linear-gradient(120deg, var(--pf-ok-bg), var(--pf-card));   color: var(--pf-ok-fg); }
 .pf-result.warn { background: linear-gradient(120deg, var(--pf-warn-bg), var(--pf-card)); color: var(--pf-warn-fg); }
-.pf-result.bad  { background: linear-gradient(120deg, var(--pf-bad-bg), var(--pf-card));  color: var(--pf-bad-fg); animation: pfRise .7s cubic-bezier(.16,1,.3,1) backwards, pfBreath 2.6s 1s ease-in-out infinite; }
+.pf-result.bad  { background: linear-gradient(120deg, var(--pf-bad-bg), var(--pf-card));  color: var(--pf-bad-fg); animation: pfRise .7s cubic-bezier(.16,1,.3,1) backwards, pfBreath 2.6s 1s ease-in-out 3; }
 .pf-result.ok *   { color: var(--pf-ok-fg) !important; }
 .pf-result.warn * { color: var(--pf-warn-fg) !important; }
 .pf-result.bad *  { color: var(--pf-bad-fg) !important; }
@@ -492,6 +557,8 @@ code { color: var(--pf-ok-fg) !important; background: rgba(var(--pf-acc-rgb), .1
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } .pf-kpi .v, .pf-gauge .num { opacity: 1 !important; } }
 """
 
+
+_CSS = _CSS.replace("@BTN", _BTN)
 
 # ============================================================
 # GLOSSARY  (dotted words that explain themselves on click)
@@ -656,7 +723,7 @@ def inject(theme=DEFAULT_THEME) -> dict:
 
     name = resolve(theme)
 
-    css = _root_vars(name) + _CSS
+    css = _FONT_IMPORT + _root_vars(name) + _CSS
 
     # markdown stops an HTML block at a blank line, so drop them
     css = "\n".join(line for line in css.splitlines() if line.strip())

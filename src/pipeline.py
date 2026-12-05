@@ -1,4 +1,8 @@
+import pandas as pd
+
 from src.config import (
+    TIME_COL,
+    STATUS_COL,
     RAW_CSV,
     SENSOR_COLS,
     ENGINEERED_NUMERIC_COLS,
@@ -20,6 +24,7 @@ def run_pipeline(
     noise_level=1.0,
     make_figs=True,
     raw_df=None,
+    trim_after=None,
 ):
     """
     Full ETL + EDA pipeline on the backend pump dataset.
@@ -33,6 +38,11 @@ def run_pipeline(
                       on demand instead, so it passes False).
         raw_df:       Phase 02: raw DataFrame already extracted through the Flask
                       API. When given, the CSV is not read at all.
+        trim_after:   Phase 02: timestamp of the last row of the REAL extraction window.
+                      The API client appends look-ahead rows from the next raw file so
+                      the 24 h early-warning target is correct at the end of the window;
+                      those context rows are used to build the target and are removed
+                      right after cleaning (never trained on, never shown).
     """
 
     # ========================================================
@@ -70,7 +80,30 @@ def run_pipeline(
     # 3. CLEANING
     # ========================================================
 
-    clean, report = clean_data(raw)
+    raw_with_context = raw
+
+    if trim_after is not None:
+        cutoff = pd.Timestamp(trim_after)
+        in_window = pd.to_datetime(raw[TIME_COL], errors="coerce") <= cutoff
+        raw = raw.loc[in_window].reset_index(drop=True)
+
+    # the target (breakdown within the next HORIZON_MIN minutes) is built on the
+    # extraction INCLUDING the look-ahead rows, so labels near the window end are correct
+    clean, report = clean_data(raw_with_context)
+
+    if trim_after is not None:
+        before = len(clean)
+        clean = clean[clean[TIME_COL] <= cutoff].reset_index(drop=True)
+        trimmed = before - len(clean)
+
+        report["context_rows_trimmed"] = trimmed
+        report["rows_in"] = len(raw)
+        report["rows_out"] = len(clean)
+        report["rows_removed_total"] = report["rows_in"] - report["rows_out"]
+        report["broken_events"] = int((clean[STATUS_COL] == "BROKEN").sum())
+        report["target_distribution"] = {
+            int(k): int(v) for k, v in clean[TARGET].value_counts().items()
+        }
 
     # ========================================================
     # 4. PYDANTIC VALIDATION (bad rows are quarantined)

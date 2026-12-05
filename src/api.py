@@ -1,17 +1,31 @@
-"""Flask REST API for the PumpSensor Parquet dataset."""
+"""Flask REST API for the PumpSensor Parquet dataset.
+
+Primary source (Phase 02): the 25 chronological raw files in data/raw/
+    GET /api/raw/files               discovery + health of every raw file
+    GET /api/raw/file/<name>?head=N  one raw file (or its first N rows) + metadata
+
+Older monthly-partition endpoints (/api/data/..., /api/files, /api/stats) are kept.
+"""
 
 import hmac
 import json
 import logging
 import os
+import time
 from functools import wraps
 
 import pandas as pd
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from src.config import BASE_DIR
+from src.raw_store import (
+    RawFileError,
+    frame_metadata,
+    read_raw_file,
+    scan_raw_files,
+)
 from src.parquet_store import (
     get_dataset_stats,
     read_latest,
@@ -43,7 +57,10 @@ def require_api_key(view_function):
 
         supplied_key = request.headers.get("X-API-Key", "")
 
-        if not hmac.compare_digest(supplied_key, configured_key):
+        if not hmac.compare_digest(
+            supplied_key.encode("utf-8"),
+            configured_key.encode("utf-8"),
+        ):
             return jsonify({
                 "success": False,
                 "error": "Missing or invalid API key.",
@@ -70,6 +87,25 @@ def parse_limit(default=100, maximum=10_000):
         )
 
     return limit
+
+
+def parse_head(maximum=100_000):
+    """Read and validate the optional head query parameter (first N rows)."""
+
+    raw_head = request.args.get("head")
+
+    if raw_head is None:
+        return None
+
+    try:
+        head = int(raw_head)
+    except (TypeError, ValueError):
+        raise ValueError("The head parameter must be an integer.")
+
+    if head < 1 or head > maximum:
+        raise ValueError(f"head must be between 1 and {maximum}.")
+
+    return head
 
 
 def dataframe_to_records(df):
@@ -121,6 +157,67 @@ def create_app():
             "partition_count": stats["partition_count"],
             "partitions": stats["partitions"],
         })
+
+    @app.get("/api/raw/files")
+    @require_api_key
+    def raw_files():
+        """Discover the raw Parquet files and report the health of each one."""
+
+        started = time.perf_counter()
+
+        files = scan_raw_files()
+
+        usable = [f for f in files if f["status"] != "CORRUPT"]
+        corrupt = [f["file"] for f in files if f["status"] == "CORRUPT"]
+
+        if not usable:
+            source_health = "FAILED"
+        elif corrupt or any(f["status"] == "WARN" for f in files):
+            source_health = "DEGRADED"
+        else:
+            source_health = "HEALTHY"
+
+        return jsonify({
+            "success": True,
+            "source_health": source_health,
+            "file_count": len(files),
+            "usable_files": len(usable),
+            "corrupt_files": corrupt,
+            "total_rows": int(sum(f["rows"] or 0 for f in files)),
+            "total_events": int(sum(f["events"] for f in files)),
+            "files": files,
+            "response_ms": round((time.perf_counter() - started) * 1000, 1),
+        })
+
+    @app.get("/api/raw/file/<name>")
+    @require_api_key
+    def raw_file(name):
+        """Return one raw file (all rows, or the first `head` rows) with metadata."""
+
+        started = time.perf_counter()
+
+        head = parse_head()
+
+        df = read_raw_file(name, head=head)
+
+        meta = frame_metadata(df, name)
+        meta["head"] = head
+        meta["status"] = "OK"
+
+        # The payload is built by pandas directly (compact "split" layout, NaN -> null).
+        data_json = df.to_json(orient="split", date_format="iso", index=False)
+
+        meta["response_ms"] = round((time.perf_counter() - started) * 1000, 1)
+
+        body = (
+            '{"success": true, "meta": '
+            + json.dumps(meta)
+            + ', "data": '
+            + data_json
+            + "}"
+        )
+
+        return Response(body, mimetype="application/json")
 
     @app.get("/api/data/random")
     @require_api_key
@@ -216,6 +313,15 @@ def create_app():
             "success": False,
             "error": str(error),
         }), 404
+
+    @app.errorhandler(RawFileError)
+    def handle_corrupted_file(error):
+        logger.warning("Raw file problem: %s", error)
+
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 422
 
     @app.errorhandler(HTTPException)
     def handle_http_error(error):

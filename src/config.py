@@ -201,3 +201,30 @@ ML_RECALL_TARGET = 0.90
 # the training fold only (the pre-computed columns in clean_features.csv use
 # full-dataset statistics and are therefore not used as model inputs)
 ML_USE_DEVIATION_FEATURES = True
+
+
+# ============================================================
+# PHASE 02 - RAW PARQUET SOURCE, RUN HISTORY, TRAINING DATA
+# ============================================================
+# The 25 chronological files data/raw/sensor_part_01.parquet ... sensor_part_25.parquet
+# are the primary source of the Flask API (src/raw_store.py). The older monthly
+# partitions in data/parquet/ stay on disk and keep working (src/parquet_store.py).
+
+RAW_PARQUET_DIR = BASE_DIR / "data" / "raw"
+
+RAW_PARQUET_PATTERN = "sensor_part_*.parquet"
+
+# how many consecutive raw files one "Run Pipeline" click extracts
+PIPELINE_FILES_PER_RUN = 1
+
+# "Train / Compare Models" builds its own dataset (independent of Run Pipeline)
+TRAIN_CSV = BASE_DIR / "data" / "processed" / "training_features.csv"
+
+# failure EVENTS (contiguous BROKEN periods) needed to train AND cross-validate
+# (3 for training + 1 held out). Fewer -> training stops with a clear error.
+MIN_TRAIN_EVENTS = 4
+
+# disposable run-history records (safe to delete, never touches data or models)
+HISTORY_DIR = BASE_DIR / "outputs" / "history"
+
+STATE_DIR = BASE_DIR / "outputs" / "state"
