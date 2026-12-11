@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from src import eda, theme
 from src import neural_ui  # noqa: E402
 
 import altair as alt
