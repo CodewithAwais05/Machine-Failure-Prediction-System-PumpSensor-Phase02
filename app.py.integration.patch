@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@
+ from src import run_history, ui_fix  # noqa: E402
++from src import neural_ui  # noqa: E402
+@@
+ theme.inject(current_theme)
++neural_ui.inject()  # decorative layer only; keep before ui_fix
+ ui_fix.inject()  # removes click-blocking animations (must come after the theme)
