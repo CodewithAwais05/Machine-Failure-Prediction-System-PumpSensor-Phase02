@@ -31,11 +31,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src import eda, theme
 from src import neural_ui  # noqa: E402
 
 import altair as alt
 import matplotlib
+from src.sensor_labels import sensor_label_with_id
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -1055,7 +1055,7 @@ def tab_manual() -> None:
             for start in range(0, len(columns), 4):
                 row = st.columns(4)
                 for offset, column in enumerate(columns[start:start + 4]):
-                    row[offset].number_input(sensor_label(column), format="%.4f", key=f"manual_{column}")
+                    row[offset].number_input(sensor_label_with_id(column), format="%.4f", key=f"manual_{column}")
         threshold = st.slider("Alert threshold", 0.01, 0.99, float(_default_threshold(metadata)), 0.01,
                               help="Probabilities at or above this value are flagged as a likely breakdown.")
         submitted = st.form_submit_button("Predict failure risk", type="primary", width="stretch")
