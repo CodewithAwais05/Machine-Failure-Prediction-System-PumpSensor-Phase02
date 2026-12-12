@@ -31,11 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src import neural_ui  # noqa: E402
-
 import altair as alt
 import matplotlib
-from src.sensor_labels import sensor_label_with_id
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -61,7 +58,7 @@ for _key in ("PUMPSENSOR_API_KEY", "PUMPSENSOR_API_URL", "KAGGLE_API_TOKEN", "KA
         pass
 
 from src import api_client as ac  # noqa: E402
-from src import eda, hero3d, theme  # noqa: E402
+from src import eda, theme, neural_ui, sensor_labels  # noqa: E402
 from src.config import (  # noqa: E402
     DEFAULT_PLOT_SENSORS,
     HORIZON_MIN,
@@ -89,6 +86,7 @@ from src.ml.predict import PREDICTION_COL, PROBABILITY_COL, PumpFailurePredictor
 from src.ml.settings import TrainConfig  # noqa: E402
 from src.ml.train import train_and_evaluate  # noqa: E402
 from src.pipeline import run_pipeline  # noqa: E402
+from src.phase03_ui import render_phase03_view  # noqa: E402
 
 APP_TITLE = "PumpSensor Predictive Maintenance"
 HORIZON_H = HORIZON_MIN // 60
@@ -116,7 +114,7 @@ def worst(statuses: list[str]) -> str:
 
 
 def sensor_label(column: str) -> str:
-    return SENSOR_LABELS.get(column, column)
+    return sensor_labels.sensor_label(column)
 
 
 def safe_float(value: Any, fallback: float = 0.0) -> float:
@@ -270,57 +268,64 @@ ui_fix.inject()  # removes click-blocking animations (must come after the theme)
 
 PAGES = [
     "Run Pipeline",
-    "Run History",
     "Train / Compare Models",
+    "Deep Learning / Phase-03",
+    "Run History",
     "Manual Prediction",
     "CSV Prediction",
     "Model Health / Reports",
 ]
 
+# Initialize page before using it in the sidebar branding.
+page = st.session_state.get("nav_page", PAGES[0])
+
 with st.sidebar:
-    theme.sidebar_brand(APP_TITLE, status="Phase 02")
+    theme.sidebar_brand(
+        APP_TITLE,
+        status="Phase 03" if page == "Deep Learning / Phase-03" else "Phase 02"
+    )
+
     st.markdown("### Navigation")
-    page = st.radio("Page", PAGES, key="nav_page", label_visibility="collapsed")
+    page = st.radio(
+        "Page",
+        PAGES,
+        key="nav_page",
+        label_visibility="collapsed"
+    )
+
     st.divider()
     st.markdown("### Appearance")
     st.selectbox(
-        "Theme", theme.THEME_ORDER, index=theme.THEME_ORDER.index(current_theme),
-        format_func=theme.LABELS.get, key="theme_name", label_visibility="collapsed",
+        "Theme",
+        theme.THEME_ORDER,
+        index=theme.THEME_ORDER.index(current_theme),
+        format_func=theme.LABELS.get,
+        key="theme_name",
+        label_visibility="collapsed",
     )
+
     theme.swatches(current_theme)
     st.divider()
     st.markdown("### Live status")
+
     _health = api_status()
-    st.caption(f"{'🟢' if _health['online'] else '🔴'} Flask API · {'online' if _health['online'] else 'offline'}")
+    st.caption(
+        f"{'🟢' if _health['online'] else '🔴'} Flask API · "
+        f"{'online' if _health['online'] else 'offline'}"
+    )
+
     _listing = raw_file_list()
     if "error" in _listing:
         st.caption("🔴 Raw data · unavailable")
     else:
-        st.caption(f"{STATUS_ICON.get(_listing['source_health'], '⚪')} Raw data · "
-                   f"{_listing['usable_files']}/{_listing['file_count']} files readable")
+        st.caption(
+            f"{STATUS_ICON.get(_listing['source_health'], '⚪')} Raw data · "
+            f"{_listing['usable_files']}/{_listing['file_count']} files readable"
+        )
+
     st.caption(f"{'🟢' if PROCESSED_CSV.exists() else '⚪'} Processed data (pipeline)")
     st.caption(f"{'🟢' if TRAIN_CSV.exists() else '⚪'} Training data")
     st.caption(f"{'🟢' if model_paths()['artifact'].exists() else '⚪'} Trained model")
-
-
-
-# -----------------------------------------------------------------------------
-# Interactive 3D hero
-# -----------------------------------------------------------------------------
-if page == "Run Pipeline":
-    hero3d.render(
-        palette=theme.PALETTES[current_theme],
-        page="landing",
-        height=430,
-    )
-
-elif page == "Model Health / Reports":
-    hero3d.render(
-        palette=theme.PALETTES[current_theme],
-        page="health",
-        height=410,
-    )
-
 
 # -----------------------------------------------------------------------------
 # Model health + comparison renderers
@@ -1055,7 +1060,7 @@ def tab_manual() -> None:
             for start in range(0, len(columns), 4):
                 row = st.columns(4)
                 for offset, column in enumerate(columns[start:start + 4]):
-                    row[offset].number_input(sensor_label_with_id(column), format="%.4f", key=f"manual_{column}")
+                    row[offset].number_input(sensor_label(column), format="%.4f", key=f"manual_{column}")
         threshold = st.slider("Alert threshold", 0.01, 0.99, float(_default_threshold(metadata)), 0.01,
                               help="Probabilities at or above this value are flagged as a likely breakdown.")
         submitted = st.form_submit_button("Predict failure risk", type="primary", width="stretch")
@@ -1195,6 +1200,10 @@ def page_train() -> None:
     tab_train()
 
 
+def page_phase03() -> None:
+    render_phase03_view()
+
+
 def page_manual() -> None:
     st.title("Manual Prediction")
     st.caption("Uses the saved model and its saved preprocessing. Nothing is retrained here.")
@@ -1217,6 +1226,7 @@ PAGE_FUNCTIONS = {
     "Run Pipeline": page_run_pipeline,
     "Run History": page_run_history,
     "Train / Compare Models": page_train,
+    "Deep Learning / Phase-03": page_phase03,
     "Manual Prediction": page_manual,
     "CSV Prediction": page_csv,
     "Model Health / Reports": page_health,
