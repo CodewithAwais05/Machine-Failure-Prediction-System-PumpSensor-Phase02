@@ -260,6 +260,21 @@ def sample_rows(path: str, mtime: float, columns: tuple[str, ...]) -> dict:
 
 
 # -----------------------------------------------------------------------------
+# Phase-02 overview / workspace entry
+# -----------------------------------------------------------------------------
+current_theme = theme.resolve(st.session_state.get("theme_name", theme.DEFAULT_THEME))
+
+if not st.session_state.get("phase02_entered", False):
+    from src import landing
+    landing.render(current_theme)
+    st.stop()
+
+
+def _return_to_overview() -> None:
+    st.session_state["phase02_entered"] = False
+
+
+# -----------------------------------------------------------------------------
 # Theme + sidebar
 # -----------------------------------------------------------------------------
 current_theme = theme.resolve(st.session_state.get("theme_name", theme.DEFAULT_THEME))
@@ -279,6 +294,12 @@ PAGES = [
 
 with st.sidebar:
     theme.sidebar_brand(APP_TITLE, status="Phase 02")
+    st.button(
+        "← Project overview",
+        use_container_width=True,
+        on_click=_return_to_overview,
+        key="phase02_return_overview",
+    )
     st.markdown("### Navigation")
     page = st.radio("Page", PAGES, key="nav_page", label_visibility="collapsed")
     st.divider()
