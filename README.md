@@ -15,7 +15,7 @@ A leakage-safe pump failure prediction pipeline: ETL and EDA, time-based validat
 
 **[🚀 Open the live dashboard](https://machine-failure-prediction-system-pumpsensor-phase02.streamlit.app/)**
 
-**Quick links:** [Overview](#-overview) · [Features](#-key-features) · [Dataset](#-dataset) · [Pipeline](#-how-the-pipeline-works) · [Machine Learning](#-machine-learning-phase-02) · [Getting Started](#-getting-started) · [Dashboard](#-dashboard-pages) · [Roadmap](#-roadmap) · [Author](#-author)
+**Quick links:** [Overview](#-overview) · [Features](#-key-features) · [Dataset](#-dataset) · [Pipeline](#-how-the-pipeline-works) · [Machine Learning](#-machine-learning-phase-02) · [Getting Started](#-getting-started) · [Dashboard](#-dashboard-pages) · [Roadmap](#-roadmap) · [Professor Viva Guide](docs/PROFESSOR_VIVA_GUIDE.md) · [Author](#-author)
 
 ---
 
