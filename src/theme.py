@@ -1,7 +1,8 @@
 """
-Dashboard design system for the Streamlit app  -  5 switchable themes.
+Dashboard design system for the Streamlit app  -  6 switchable themes.
 
-  maroon_night      dark   brand maroon (default)
+  grafana_dark      dark   graphite dashboard with blue / green / orange status accents
+  maroon_night      dark   brand maroon
   cobalt_midnight   dark   deep navy + electric blue
   graphite_emerald  dark   charcoal + emerald
   maroon_light      light  warm white + maroon
@@ -41,11 +42,12 @@ BASE_PRIMARY = "#C65A7D"
 ASSETS = Path(__file__).resolve().parent / "assets"
 GSAP_CDN = "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"
 
-DEFAULT_THEME = "maroon_night"
+DEFAULT_THEME = "grafana_dark"
 
-THEME_ORDER = ["maroon_night", "cobalt_midnight", "graphite_emerald", "maroon_light", "arctic_light"]
+THEME_ORDER = ["grafana_dark", "maroon_night", "cobalt_midnight", "graphite_emerald", "maroon_light", "arctic_light"]
 
 LABELS = {
+    "grafana_dark": "Grafana Dark",
     "maroon_night": "Maroon Night",
     "cobalt_midnight": "Cobalt Midnight",
     "graphite_emerald": "Graphite Emerald",
@@ -103,6 +105,15 @@ PALETTES = {
         "fg": "#0F1B2D", "muted": "#566783",
         "brand": "#1E4FD8", "brand_hi": "#2F6BF0", "accent": "#2563EB",
         **_LIGHT_STATUS,
+    },
+    "grafana_dark": {
+        "mode": "dark",
+        "bg": "#111217", "card": "#181B22", "border": "#2B303B", "input": "#20242D",
+        "fg": "#D8D9DA", "muted": "#9FA7B3",
+        "brand": "#263445", "brand_hi": "#344B63", "accent": "#5794F2",
+        "ok_bg": "#1B3028", "ok_fg": "#73BF69",
+        "warn_bg": "#3A2D1D", "warn_fg": "#FF9830",
+        "bad_bg": "#3B2228", "bad_fg": "#F2495C",
     },
 }
 
@@ -560,6 +571,46 @@ input:disabled, textarea:disabled, [data-baseweb="select"] [aria-disabled="true"
 
 _CSS = _CSS.replace("@BTN", _BTN)
 
+_GRAFANA_CSS = """
+.block-container { max-width: 1680px; padding-top: 1.15rem; padding-bottom: 2rem; }
+.stApp::before, .stApp::after { display: none; }
+[data-testid="stDecoration"] { display: none; }
+[data-testid="stSidebar"] { background: #14161C !important; border-right: 1px solid #2B303B !important; }
+[data-testid="stSidebar"] > div:first-child { padding-top: 1.1rem; }
+.pf-brand { margin: .35rem 0 1.2rem; padding: .2rem .15rem .9rem; border-bottom: 1px solid var(--pf-border); }
+.pf-mark { width: 38px; height: 38px; border-radius: 8px; background: #263445; box-shadow: none; }
+.pf-brand-t { font-size: .88rem; font-weight: 700; }
+.pf-brand-s { font-size: .68rem; }
+.pf-side-h { margin-top: 1rem; font-size: .69rem; letter-spacing: .11em; text-transform: uppercase; color: var(--pf-muted) !important; }
+.pf-banner { background: #181B22; border: 1px solid #2B303B; border-radius: 8px; box-shadow: none; padding: .9rem 1.1rem; margin-bottom: .8rem; }
+.pf-banner::after { display: none; }
+.pf-banner .mark { width: 38px; height: 38px; border-radius: 7px; background: #263445; border: 1px solid #344B63; }
+.pf-banner .t { font-size: 1.18rem; }
+.pf-chip { border-radius: 5px; background: #20242D; border-color: #343B48; font-size: .72rem; }
+.pf-kpi { min-height: 7rem; padding: .85rem 1rem; margin: .35rem 0 .7rem; border-radius: 8px; background: #181B22; box-shadow: none; }
+.pf-kpi::before { height: 2px; animation: none; }
+.pf-kpi:hover { transform: none; box-shadow: none; border-color: #5794F2; }
+.pf-kpi .l { font-size: .73rem; font-weight: 600; letter-spacing: .03em; }
+.pf-kpi .v { font-size: 1.65rem; }
+.pf-kpi .s { font-size: .7rem; }
+[class*="st-key-panel"] { background: #181B22; border: 1px solid #2B303B; border-radius: 8px; padding: 1rem 1.1rem 1.15rem; margin-bottom: .8rem; box-shadow: none; }
+[class*="st-key-panel"]:hover { border-color: #3A4658; }
+.pf-title { font-size: .92rem; margin-bottom: .65rem; }
+.pf-title::before { width: 3px; }
+.pf-flow { display: none; }
+.pf-result { border-radius: 8px; box-shadow: none; }
+[data-testid="stDataFrame"] { border-radius: 7px; border-color: #2B303B; }
+[data-testid="stImage"] img { border-radius: 7px; }
+[data-testid="stRadio"] [role="radiogroup"] { gap: .25rem; }
+[data-testid="stRadio"] [role="radiogroup"] label { border-radius: 6px; padding: .42rem .65rem; }
+[data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) { background: #263445; border-left: 2px solid #5794F2; }
+[data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) p { color: #FFFFFF !important; }
+[data-testid="stButton"] button, [data-testid="stDownloadButton"] button { border-radius: 6px; box-shadow: none; }
+[data-testid="stButton"] button:hover, [data-testid="stDownloadButton"] button:hover { transform: none; box-shadow: 0 0 0 1px #5794F2; }
+[data-testid="stSlider"] [role="slider"] { box-shadow: none; }
+[data-testid="stAlert"] { border-radius: 7px; }
+@media (max-width: 900px) { .block-container { padding-top: .8rem; } }
+"""
 # ============================================================
 # GLOSSARY  (dotted words that explain themselves on click)
 # ============================================================
@@ -723,7 +774,7 @@ def inject(theme=DEFAULT_THEME) -> dict:
 
     name = resolve(theme)
 
-    css = _FONT_IMPORT + _root_vars(name) + _CSS
+    css = _FONT_IMPORT + _root_vars(name) + _CSS + (_GRAFANA_CSS if name == "grafana_dark" else "")
 
     # markdown stops an HTML block at a blank line, so drop them
     css = "\n".join(line for line in css.splitlines() if line.strip())

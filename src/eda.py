@@ -48,6 +48,11 @@ THEMES = {
         "#F2A65A", "#3DDC97", ["#3DDC97", "#15A07C", "#7FB8FF", "#8FA39A", "#A7F3D0"],
         "#D9A441", "#6C7B74",
     ),
+    "grafana_dark": _palette(
+        "#181B22", "#D8D9DA", "#9FA7B3", "#2B303B", "#3A4658",
+        "#FF9830", "#5794F2", ["#5794F2", "#73BF69", "#FF9830", "#F2495C", "#B877D9"],
+        "#FF9830", "#9FA7B3",
+    ),
     # ---- light ----
     "maroon_light": _palette(
         "#FFFFFF", "#1B1B22", "#5E6370", "#E6E8EC", "#C9CDD4",
