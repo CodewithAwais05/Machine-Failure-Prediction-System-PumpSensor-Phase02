@@ -15,9 +15,9 @@
 
 ## Overview
 
-PumpSensor is an industrial predictive-maintenance project that uses pump sensor telemetry to estimate the risk of an upcoming machine breakdown. **This repository focuses on Phase 02: the Scikit-learn machine-learning workflow**, building on the processed sensor data and data-engineering foundation established in Phase 01.
+PumpSensor is an industrial predictive-maintenance project that uses pump sensor telemetry to estimate the risk of an upcoming machine breakdown. **This repository covers Phase 02: supervised machine learning with Scikit-learn**, building on the processed sensor data and data-engineering foundation established in Phase 01.
 
-The application supports the pipeline and model workflow through a Streamlit dashboard, with a Flask API and Parquet-based data access. Model evaluation is designed for chronological sensor data and a highly imbalanced breakdown target.
+The application brings the data and model workflow together through a Streamlit dashboard, with a Flask API and Parquet-based data access. Its evaluation approach accounts for chronological sensor readings and the highly imbalanced breakdown target.
 
 ## Phase 02 objectives
 
@@ -98,7 +98,7 @@ The training workflow supports multiple classifiers, including:
 - Random Forest
 - Gradient Boosting
 
-A baseline is also evaluated for comparison. The available model configurations are maintained in the source code and can be adjusted through the training configuration.
+A baseline model is also evaluated for comparison. Model configurations are maintained in the source code and adjusted through the training configuration.
 
 ## Validation and evaluation
 
