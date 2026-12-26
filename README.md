@@ -23,6 +23,7 @@
 - [Validation and evaluation](#validation-and-evaluation)
 - [Application features](#application-features)
 - [Technology stack](#technology-stack)
+- [Automated quality check](#automated-quality-check)
 - [Getting started](#getting-started)
 - [Model artifacts and reproducibility](#model-artifacts-and-reproducibility)
 - [Project roadmap](#project-roadmap)
@@ -190,6 +191,20 @@ The following screenshots provide a visual reference for the Phase 02 applicatio
 | Visualization | Matplotlib, Altair |
 | Dashboard | Streamlit |
 | Testing | Pytest |
+
+## Automated quality check
+
+GitHub Actions runs the Phase 02 quality workflow when changes are pushed to `main` or a pull request targets `main`.
+
+The current workflow uses Python 3.12 and runs a compile check across the application, source modules and test files:
+
+```bash
+python -m compileall -q app.py src tests
+```
+
+A successful workflow confirms that these Python files compile without syntax errors. This check does not execute the test suite or validate runtime behavior.
+
+You can review workflow runs in the repository's [Actions tab](https://github.com/CodewithAwais05/Machine-Failure-Prediction-System-PumpSensor-Phase02/actions).
 
 ## Repository structure
 
