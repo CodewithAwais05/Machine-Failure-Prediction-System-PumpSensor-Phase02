@@ -156,6 +156,26 @@ The Streamlit dashboard brings the data and modelling workflow together with pag
 
 The Flask API provides authenticated access to the Parquet data layer. The client supports API health checks, file listing and time-range data retrieval.
 
+## Application screenshots
+
+The following screenshots provide a visual reference for the Phase 02 application.
+
+<details>
+<summary>View application screenshots</summary>
+
+![Application screenshot 1](docs/screenshots/1.png)
+![Application screenshot 2](docs/screenshots/2.png)
+![Application screenshot 3](docs/screenshots/3.png)
+![Application screenshot 4](docs/screenshots/4.png)
+![Application screenshot 5](docs/screenshots/5.png)
+![Application screenshot 6](docs/screenshots/6.png)
+![Application screenshot 7](docs/screenshots/7.png)
+![Application screenshot 8](docs/screenshots/8.png)
+![Application screenshot 9](docs/screenshots/9.png)
+![Application screenshot 10](docs/screenshots/10.png)
+
+</details>
+
 ## Technology stack
 
 | Area | Tools |
