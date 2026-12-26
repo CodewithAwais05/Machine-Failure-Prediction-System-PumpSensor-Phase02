@@ -13,6 +13,22 @@
 
 </div>
 
+## Table of contents
+
+- [Overview](#overview)
+- [Phase 02 objectives](#phase-02-objectives)
+- [Dataset and prediction target](#dataset-and-prediction-target)
+- [Machine-learning workflow](#machine-learning-workflow)
+- [Models](#models)
+- [Validation and evaluation](#validation-and-evaluation)
+- [Application features](#application-features)
+- [Technology stack](#technology-stack)
+- [Getting started](#getting-started)
+- [Model artifacts and reproducibility](#model-artifacts-and-reproducibility)
+- [Project roadmap](#project-roadmap)
+- [Limitations](#limitations)
+- [Author and academic context](#author-and-academic-context)
+
 ## Overview
 
 PumpSensor is an industrial predictive-maintenance project that uses pump sensor telemetry to estimate the risk of an upcoming machine breakdown. **This repository covers Phase 02: supervised machine learning with Scikit-learn**, building on the processed sensor data and data-engineering foundation established in Phase 01.
