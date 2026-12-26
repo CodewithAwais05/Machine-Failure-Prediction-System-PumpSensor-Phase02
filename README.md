@@ -171,6 +171,24 @@ The Flask API provides authenticated access to the Parquet data layer. The clien
 | Dashboard | Streamlit |
 | Testing | Pytest |
 
+## Repository structure
+
+The main project files are organized as follows:
+
+| Path | Purpose |
+|---|---|
+| `app.py` | Streamlit application entry point |
+| `src/ml/` | Machine-learning data preparation, pipelines, training, evaluation and prediction modules |
+| `src/api.py` | Flask API |
+| `src/api_client.py` | Client for communicating with the API |
+| `src/parquet_store.py` | Parquet data access utilities |
+| `data/` | Raw and processed sensor data files |
+| `docs/` | Project and integration documentation |
+| `docs/screenshots/` | Application screenshots |
+| `tests/` | Automated tests |
+| `.github/workflows/` | GitHub Actions quality workflow |
+| `Report/` | Academic project report |
+
 ## Getting started
 
 ### Requirements
