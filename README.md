@@ -25,6 +25,7 @@
 - [Technology stack](#technology-stack)
 - [Automated quality check](#automated-quality-check)
 - [Getting started](#getting-started)
+- [API configuration reference](#api-configuration-reference)
 - [Model artifacts and reproducibility](#model-artifacts-and-reproducibility)
 - [Project roadmap](#project-roadmap)
 - [Limitations](#limitations)
@@ -277,6 +278,23 @@ streamlit run app.py
 ```
 
 The application can start its local Flask API when running in a supported local setup. For deployment, ensure the API endpoint is publicly reachable and configured correctly.
+
+## API configuration reference
+
+The Phase 02 API client reads these settings from environment variables. For local development, place them in the project-root `.env` file; for a deployed Streamlit app, configure the corresponding values in Streamlit Secrets.
+
+| Variable | Required | Default / purpose |
+|---|---|---|
+| `PUMPSENSOR_API_KEY` | Yes, for authenticated data endpoints | Shared secret sent in the `X-API-Key` request header |
+| `PUMPSENSOR_API_URL` | No | API base URL; defaults to `http://127.0.0.1:5000` |
+
+**Connection notes**
+
+- The public health endpoint is `/api/health` and does not require an API key.
+- Data and file endpoints require a valid `X-API-Key` header.
+- When the configured URL points to localhost, the application can start its Flask API in the same process if it is not already running.
+- A remote API must already be running and reachable; the Streamlit application checks it but does not start it.
+- Keep the API key private. Do not commit real credentials or paste them into issue reports.
 
 ## Model artifacts and reproducibility
 
