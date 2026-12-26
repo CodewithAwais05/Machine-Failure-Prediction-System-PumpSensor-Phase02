@@ -23,7 +23,7 @@
 - [Validation and evaluation](#validation-and-evaluation)
 - [Application features](#application-features)
 - [Technology stack](#technology-stack)
-- [Automated quality check](#automated-quality-check)
+- [Automated quality checks](#automated-quality-checks)
 - [Getting started](#getting-started)
 - [API configuration reference](#api-configuration-reference)
 - [Model artifacts and reproducibility](#model-artifacts-and-reproducibility)
@@ -193,7 +193,7 @@ The following screenshots provide a visual reference for the Phase 02 applicatio
 | Dashboard | Streamlit |
 | Testing | Pytest |
 
-## Automated quality check
+## Automated quality checks
 
 GitHub Actions runs the Phase 02 quality workflow when changes are pushed to `main` or a pull request targets `main`.
 
