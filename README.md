@@ -26,6 +26,7 @@
 - [Technology stack](#technology-stack)
 - [Automated quality checks](#automated-quality-checks)
 - [Repository structure](#repository-structure)
+- [Documentation](#documentation)
 - [Getting started](#getting-started)
 - [API configuration reference](#api-configuration-reference)
 - [Model artifacts and reproducibility](#model-artifacts-and-reproducibility)
@@ -226,6 +227,20 @@ The main project files are organized as follows:
 | `tests/` | Automated tests |
 | `.github/workflows/` | GitHub Actions quality workflow |
 | `Report/` | Academic project report |
+
+## Documentation
+
+Detailed project documentation is available in the [`docs/`](docs/) directory.
+
+| Guide | Description |
+|---|---|
+| [Model Training Workflow](docs/MODEL_TRAINING_WORKFLOW.md) | Training and model selection process |
+| [Model Artifact Guide](docs/MODEL_ARTIFACT_GUIDE.md) | Saved model artifacts and metadata |
+| [Prediction Input Guide](docs/PREDICTION_INPUT_GUIDE.md) | Input requirements for predictions |
+| [API Usage Examples](docs/API_USAGE_EXAMPLES.md) | API endpoints and request examples |
+| [Neural UI Integration](docs/NEURAL_UI_INTEGRATION.md) | Neural network interface integration |
+| [Professor Viva Guide](docs/PROFESSOR_VIVA_GUIDE.md) | Project viva preparation |
+| [Troubleshooting Guide](docs/TROUBLESHOOTING_GUIDE.md) | Common issues and solutions |
 
 ## Getting started
 
