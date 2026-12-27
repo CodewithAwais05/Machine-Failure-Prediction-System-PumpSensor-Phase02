@@ -28,6 +28,7 @@
 - [Repository structure](#repository-structure)
 - [Documentation](#documentation)
 - [Getting started](#getting-started)
+- [Training and prediction commands](#training-and-prediction-commands)
 - [API configuration reference](#api-configuration-reference)
 - [Model artifacts and reproducibility](#model-artifacts-and-reproducibility)
 - [Project roadmap](#project-roadmap)
@@ -295,6 +296,42 @@ streamlit run app.py
 ```
 
 The application can start its local Flask API when running in a supported local setup. For deployment, ensure the API endpoint is publicly reachable and configured correctly.
+
+## Training and prediction commands
+
+Run these commands manually from the repository root after installing the project dependencies.
+
+### Train the model
+
+```bash
+python -m src.ml.train
+```
+
+To view available training options without starting training:
+
+```bash
+python -m src.ml.train --help
+```
+
+**Note:** Running the training command starts model training and may update saved model artifacts in `outputs/models/`. The `--help` command only displays command-line options.
+
+### Generate predictions from a CSV
+
+```bash
+python -m src.ml.predict --csv readings.csv --out predictions.csv
+```
+
+Replace `readings.csv` with your input CSV path. It must contain all feature columns required by the saved model. This command loads the existing model; it does not retrain it. The output CSV includes the input columns plus `failure_probability` and `predicted_breakdown`.
+
+To override the binary decision threshold:
+
+```bash
+python -m src.ml.predict --csv readings.csv --out predictions.csv --threshold 0.5
+```
+
+The threshold changes the binary prediction cutoff, not the model or its probability estimate. A lower threshold generally produces more alerts; a higher threshold generally produces fewer.
+
+See the [Model Training Workflow](docs/MODEL_TRAINING_WORKFLOW.md) and [Prediction Input Guide](docs/PREDICTION_INPUT_GUIDE.md) for details.
 
 ## API configuration reference
 
